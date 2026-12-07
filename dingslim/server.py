@@ -157,6 +157,9 @@ class DingSlimRequestHandler(BaseHTTPRequestHandler):
         if path == "/app.js":
             self._serve_static("app.js", "application/javascript; charset=utf-8")
             return
+        if path in ("/icon.svg", "/favicon.ico"):
+            self._serve_static("icon.svg", "image/svg+xml; charset=utf-8")
+            return
         if path == "/api/health":
             self._send_json(
                 HTTPStatus.OK,
