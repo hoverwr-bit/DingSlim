@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import io
 import json
 import os
@@ -12,10 +13,11 @@ import time
 import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
+from unittest import mock
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
-from dingslim import __version__
+from dingslim import __version__, ed25519, edition, license as ds_license
 from dingslim.cli import main as cli_main
 from dingslim.migrator import (
     MigrationError,
@@ -536,6 +538,306 @@ class TestHTTPServerAndCLI(unittest.TestCase):
         self.assertEqual(rc, 0)
         self.assertEqual(json.loads(buf.getvalue())["status"], "undone")
         self.assertEqual((cli_src / "item.txt").read_text(encoding="utf-8"), "cli payload")
+
+
+class TestEditionAndEd25519Licensing(unittest.TestCase):
+    def setUp(self) -> None:
+        self.seed = bytes(range(1, 33))
+        self.pub_b64 = base64.b64encode(ed25519.public_key(self.seed)).decode("ascii")
+        self.test_keys = {"k1": self.pub_b64}
+
+    def test_builtin_k1_public_key_matches_dingkit_studio(self) -> None:
+        self.assertEqual(ds_license.PUBLIC_KEYS.get("k1"), "vqVQ/Uqg6w+0m3Vh34rn3QwR7ZjI2VrmtGJaiY16UEg=")
+        raw = base64.b64decode(ds_license.PUBLIC_KEYS["k1"], validate=True)
+        self.assertEqual(len(raw), 32)
+
+    def test_ds2_and_dk2_sign_verify_and_tamper_rejection(self) -> None:
+        ds2_pro = ds_license.issue(
+            self.seed,
+            {"ed": "pro", "sub": "pro@example.com", "exp": "20991231", "seats": 1, "id": "lic-pro-1"},
+            prefix="DS2",
+        )
+        self.assertTrue(ds2_pro.startswith("DS2."))
+        parsed = ds_license.parse(ds2_pro, keys=self.test_keys)
+        self.assertIsNotNone(parsed)
+        assert parsed is not None
+        self.assertEqual(parsed["ed"], "pro")
+        self.assertEqual(parsed["prefix"], "DS2")
+        self.assertFalse(parsed["bundle"])
+
+        # DK2 bundle covering dingslim
+        dk2_team = ds_license.issue(
+            self.seed,
+            {
+                "ed": "team",
+                "sub": "Ops Team",
+                "exp": "99991231",
+                "seats": 10,
+                "products": ["dingcode", "dingwatch", "dingslim"],
+            },
+            prefix="DK2",
+        )
+        parsed_dk = ds_license.parse(dk2_team, keys=self.test_keys)
+        self.assertIsNotNone(parsed_dk)
+        assert parsed_dk is not None
+        self.assertEqual(parsed_dk["ed"], "team")
+        self.assertTrue(parsed_dk["bundle"])
+        self.assertEqual(parsed_dk["seats"], 10)
+
+        # DK2 bundle WITHOUT dingslim must be rejected
+        dk2_other = ds_license.issue(
+            self.seed,
+            {"ed": "pro", "sub": "other@example.com", "exp": "20991231", "products": ["dingwatch"]},
+            prefix="DK2",
+        )
+        self.assertIsNone(ds_license.parse(dk2_other, keys=self.test_keys))
+
+        # DK2 wildcard "*" accepted
+        dk2_star = ds_license.issue(
+            self.seed,
+            {"ed": "pro", "sub": "all@example.com", "exp": "20991231", "products": ["*"]},
+            prefix="DK2",
+        )
+        self.assertIsNotNone(ds_license.parse(dk2_star, keys=self.test_keys))
+
+        # Tampered payload rejected
+        parts = ds2_pro.split(".")
+        tampered_payload = base64.urlsafe_b64encode(
+            json.dumps({"v": 2, "kid": "k1", "ed": "team", "exp": "99991231"}).encode("utf-8")
+        ).rstrip(b"=").decode("ascii")
+        self.assertIsNone(ds_license.parse(f"DS2.{tampered_payload}.{parts[2]}", keys=self.test_keys))
+
+        # Tampered signature rejected
+        bad_sig = ("A" if parts[2][0] != "A" else "B") + parts[2][1:]
+        self.assertIsNone(ds_license.parse(f"DS2.{parts[1]}.{bad_sig}", keys=self.test_keys))
+
+        # Wrong prefix rejected
+        self.assertIsNone(ds_license.parse(f"DW2.{parts[1]}.{parts[2]}", keys=self.test_keys))
+
+        # Expired key rejected on install and falls back to community on detect
+        expired_key = ds_license.issue(
+            self.seed,
+            {"ed": "pro", "sub": "old@example.com", "exp": "20200101"},
+            prefix="DS2",
+        )
+        parsed_exp = ds_license.parse(expired_key, keys=self.test_keys)
+        self.assertIsNotNone(parsed_exp)
+        assert parsed_exp is not None
+        self.assertTrue(ds_license.expired(parsed_exp))
+        with tempfile.TemporaryDirectory() as tmp:
+            with self.assertRaises(ValueError):
+                ds_license.install(expired_key, data_dir=tmp, keys=self.test_keys)
+
+    def test_three_level_edition_feature_matrix(self) -> None:
+        self.assertFalse(edition.ENFORCE_PRO_LICENSE)
+
+        comm = edition.features(edition="community")
+        pro = edition.features(edition="pro")
+        team = edition.features(edition="team")
+
+        for feat in ("disk_scan", "duplicate_finder", "traffic_light_advice", "migration_plan", "safe_trash_single"):
+            self.assertIn(feat, comm)
+        for feat in ("safe_mover_execute", "undo_ledger", "batch_dedup_trash", "macos_app", "scheduled_disk_watch"):
+            self.assertNotIn(feat, comm)
+            self.assertIn(feat, pro)
+            self.assertIn(feat, team)
+        for feat in ("team_cleanup_policy", "team_audit_report", "multi_host_migration_preset"):
+            self.assertNotIn(feat, comm)
+            self.assertNotIn(feat, pro)
+            self.assertIn(feat, team)
+
+        # Unenforced allows everything; enforced blocks higher-tier features
+        self.assertTrue(edition.require("team_audit_report", edition="community", enforce=False))
+        with self.assertRaises(edition.EditionError) as ctx_pro:
+            edition.require("safe_mover_execute", edition="community", enforce=True)
+        self.assertEqual(ctx_pro.exception.minimum, "pro")
+        self.assertEqual(ctx_pro.exception.feature, "safe_mover_execute")
+
+        with self.assertRaises(edition.EditionError) as ctx_team:
+            edition.require("team_audit_report", edition="pro", enforce=True)
+        self.assertEqual(ctx_team.exception.minimum, "team")
+
+
+class TestLicensingHTTPEnforcement(unittest.TestCase):
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.base = Path(self._tmp.name)
+        self.seed = bytes(range(10, 42))
+        self.test_keys = {"k1": base64.b64encode(ed25519.public_key(self.seed)).decode("ascii")}
+        self.token = "test-license-csrf-token-fixture"
+        self.data_dir = self.base / "data"
+        self.data_dir.mkdir()
+
+        # Isolate from host env vars and host shared DingKit license file
+        self._env_patcher = mock.patch.dict(os.environ, {}, clear=False)
+        self._env_patcher.start()
+        os.environ.pop("DINGSLIM_LICENSE", None)
+        os.environ.pop("DINGKIT_LICENSE", None)
+        self._shared_patcher = mock.patch.object(
+            ds_license,
+            "shared_dingkit_license_path",
+            return_value=str(self.base / "nonexistent_shared" / "license.json"),
+        )
+        self._shared_patcher.start()
+
+        self.server = create_server(
+            host="127.0.0.1",
+            port=0,
+            data_dir=self.data_dir,
+            token=self.token,
+            trash_dir=self.base / "trash",
+            license_keys=self.test_keys,
+        )
+        self.port = self.server.server_address[1]
+        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        self.thread.start()
+
+    def tearDown(self) -> None:
+        self.server.shutdown()
+        self.server.server_close()
+        self.thread.join(timeout=3)
+        self._shared_patcher.stop()
+        self._env_patcher.stop()
+        self._tmp.cleanup()
+
+    def _req(self, path: str, *, method: str = "GET", body: dict | None = None) -> tuple[int, dict]:
+        url = f"http://127.0.0.1:{self.port}{path}"
+        headers = {"X-DingSlim-Token": self.token}
+        data: bytes | None = None
+        if body is not None:
+            headers["Content-Type"] = "application/json"
+            data = json.dumps(body).encode("utf-8")
+        req = Request(url, data=data, headers=headers, method=method)
+        try:
+            with urlopen(req, timeout=10) as resp:
+                return resp.status, json.loads(resp.read().decode("utf-8"))
+        except HTTPError as err:
+            return err.code, json.loads(err.read().decode("utf-8"))
+
+    def test_capabilities_license_install_and_http_402_gating(self) -> None:
+        # Prepare workspace fixtures
+        work = self.base / "work"
+        work.mkdir()
+        f1 = work / "one.txt"
+        f2 = work / "two.txt"
+        f1.write_text("one", encoding="utf-8")
+        f2.write_text("two", encoding="utf-8")
+        src = work / "folder_a"
+        src.mkdir()
+        (src / "payload.txt").write_text("move payload", encoding="utf-8")
+        dst = self.base / "dest_vol"
+        dst.mkdir()
+
+        # Default capabilities & license (community)
+        st, cap = self._req("/api/capabilities")
+        self.assertEqual(st, 200)
+        self.assertEqual(cap["edition"], "community")
+        self.assertFalse(cap["enforced"])
+        self.assertIn("disk_scan", cap["features"])
+
+        st, lic = self._req("/api/license")
+        self.assertEqual(st, 200)
+        self.assertEqual(lic["edition"], "community")
+
+        # Invalid license rejected with 400
+        st_bad, bad_res = self._req("/api/license", method="POST", body={"license": "DS2.bad.sig"})
+        self.assertEqual(st_bad, 400)
+        self.assertFalse(bad_res["ok"])
+
+        # Enforce Pro/Team gating -> HTTP 402 on Pro & Team endpoints under community
+        with mock.patch.object(edition, "ENFORCE_PRO_LICENSE", True):
+            # Community endpoints remain 200
+            st_plan, _ = self._req(
+                "/api/migrate/plan",
+                method="POST",
+                body={"source": str(src), "dest": str(dst), "link_mode": "symlink"},
+            )
+            self.assertEqual(st_plan, 200)
+
+            st_single_trash, _ = self._req(
+                "/api/trash",
+                method="POST",
+                body={"paths": [str(f1)], "dry_run": True},
+            )
+            self.assertEqual(st_single_trash, 200)
+
+            # Batch trash (2+ items) -> 402 (pro)
+            st_batch, batch_res = self._req(
+                "/api/trash",
+                method="POST",
+                body={"paths": [str(f1), str(f2)], "dry_run": True},
+            )
+            self.assertEqual(st_batch, 402)
+            self.assertEqual(batch_res["code"], "edition_required")
+            self.assertEqual(batch_res["minimum"], "pro")
+
+            # Safe Mover execute -> 402 (pro)
+            st_exec, exec_res = self._req(
+                "/api/migrate/execute",
+                method="POST",
+                body={"source": str(src), "dest": str(dst), "link_mode": "symlink"},
+            )
+            self.assertEqual(st_exec, 402)
+            self.assertEqual(exec_res["feature"], "safe_mover_execute")
+
+            # Team audit report -> 402 (team)
+            st_team, team_res = self._req("/api/team/audit-report")
+            self.assertEqual(st_team, 402)
+            self.assertEqual(team_res["minimum"], "team")
+
+            # Install valid DS2 Pro key -> Pro endpoints become 200, Team stays 402
+            pro_key = ds_license.issue(
+                self.seed,
+                {"ed": "pro", "sub": "dev@example.com", "exp": "20991231", "seats": 1},
+                prefix="DS2",
+            )
+            st_inst, inst_res = self._req("/api/license", method="POST", body={"license": pro_key})
+            self.assertEqual(st_inst, 200)
+            self.assertEqual(inst_res["edition"], "pro")
+
+            st_exec2, exec2_res = self._req(
+                "/api/migrate/execute",
+                method="POST",
+                body={"source": str(src), "dest": str(dst), "link_mode": "symlink"},
+            )
+            self.assertEqual(st_exec2, 200)
+            batch_id = exec2_res["migration"]["batch_id"]
+
+            st_undo, _ = self._req("/api/migrate/undo", method="POST", body={"batch_id": batch_id})
+            self.assertEqual(st_undo, 200)
+
+            st_batch2, _ = self._req(
+                "/api/trash",
+                method="POST",
+                body={"paths": [str(f1), str(f2)], "dry_run": True},
+            )
+            self.assertEqual(st_batch2, 200)
+
+            st_team2, _ = self._req("/api/team/audit-report")
+            self.assertEqual(st_team2, 402)
+
+            # Install valid DK2 Team Bundle key -> Team audit report becomes 200
+            team_key = ds_license.issue(
+                self.seed,
+                {
+                    "ed": "team",
+                    "sub": "Example Corp",
+                    "exp": "99991231",
+                    "seats": 25,
+                    "products": ["dingcode", "dingwatch", "dingslim"],
+                },
+                prefix="DK2",
+            )
+            st_inst_t, inst_t_res = self._req("/api/license", method="POST", body={"license": team_key})
+            self.assertEqual(st_inst_t, 200)
+            self.assertEqual(inst_t_res["edition"], "team")
+            self.assertTrue(inst_t_res["license"]["bundle"])
+
+            st_team3, team3_res = self._req("/api/team/audit-report")
+            self.assertEqual(st_team3, 200)
+            self.assertTrue(team3_res["ok"])
+            self.assertEqual(team3_res["edition"], "team")
+            self.assertEqual(team3_res["ledger_summary"]["total_batches"], 1)
 
 
 if __name__ == "__main__":

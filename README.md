@@ -63,6 +63,32 @@ node --check web/app.js
 
 ---
 
+## Editions & Offline Ed25519 Licensing
+
+DingSlim uses 100% offline Ed25519 signature verification (`DS2.*` single-product keys & `DK2.*` DingKit Bundle keys) with zero telemetry or license phone-home:
+
+| Edition | Key Format | Included Capabilities |
+|---|---|---|
+| **Simple** (Community) | Free / MIT | Disk Scan & Volume Headroom, Two-Stage SHA-256 Duplicate Finder, Traffic-Light Cleanup Advisor, Dry-Run Migration Plan, Safe Single-Item OS Trash |
+| **Pro** | `DS2` / `DK2` | Everything in Simple + Verified Safe Mover Execution, 1-Click SQLite Undo Ledger, Batch Duplicate Trash, Native macOS Menu-Bar App, Scheduled Disk Watch |
+| **Team** | `DS2 ed=team` / `DK2` | Everything in Pro + Team Cleanup Policy Templates, Team Audit Report (`/api/team/audit-report`), Multi-Host Migration Presets |
+
+---
+
+## Dual-Platform Packaging (macOS + Windows)
+
+- **macOS Native Menu-Bar App** (AppKit, zero Electron, Universal `arm64 + x86_64`):
+  ```bash
+  ./macos/build_app.sh --universal --replace
+  ```
+- **Windows 10/11 Portable Packaging & WinGet Manifest**:
+  ```powershell
+  .\windows\build_win.ps1 -Version 0.1.0
+  ```
+  WinGet template: `windows/dingslim.winget.yaml`.
+
+---
+
 ## License
 
 MIT License — see [LICENSE](LICENSE).

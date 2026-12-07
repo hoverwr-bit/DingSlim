@@ -10,6 +10,52 @@
       navCleanup: "Cleanup Advisor",
       navMover: "Safe Mover",
       navLedger: "Undo Ledger",
+      navLicense: "Plans & License",
+      editionSimple: "Simple · Free",
+      editionPro: "Pro · Licensed",
+      editionTeam: "Team · Licensed",
+      licenseTitle: "Plans & Offline License",
+      licenseSubtitle: "Simple · Pro · Team — 100% offline Ed25519 verification (DS2 single-product & DK2 DingKit Bundle), zero telemetry.",
+      refreshLicense: "Refresh Status",
+      btnTeamAudit: "Team Audit Report",
+      tierSimpleName: "Simple",
+      tierSimpleSub: "Free · MIT Open Source",
+      tierSimpleDesc: "Everyday Disk Doctor, exact SHA-256 duplicate detection, Traffic-Light advice, and read-only migration planning.",
+      tierProName: "Pro",
+      tierProSub: "One-Time DS2 · or DK2 Bundle",
+      tierProDesc: "Everything in Simple, plus SHA-256 verified Safe Mover execution, 1-Click Undo Ledger, batch duplicate trash, and native macOS app.",
+      tierTeamName: "Team",
+      tierTeamSub: "DS2 Team · or DK2 Bundle",
+      tierTeamDesc: "Everything in Pro, plus team cleanup policy templates, compliance audit reports, and multi-host migration presets.",
+      tierCurrent: "Current",
+      licenseCardTitle: "Offline Ed25519 License Activation",
+      licenseCardHint: "Accepts DingSlim (DS2.*) and DingKit Bundle (DK2.*) keys. Verified 100% locally using embedded Ed25519 public key (k1) with zero network requests.",
+      licenseKeyLabel: "Offline License Key (DS2.* or DK2.*)",
+      activateLicense: "Activate Offline Key",
+      teamAuditTitle: "Team Audit Report Snapshot",
+      feat_disk_scan: "Disk Scan & Volume Headroom",
+      feat_duplicate_finder: "Two-Stage SHA-256 Duplicate Finder",
+      feat_traffic_light_advice: "Traffic-Light Cleanup Advisor",
+      feat_migration_plan: "Read-Only Dry-Run Migration Plan",
+      feat_safe_trash_single: "Safe Single-Item OS Trash",
+      feat_safe_mover_execute: "SHA-256 Verified Safe Mover Execute",
+      feat_undo_ledger: "1-Click SQLite Undo Ledger",
+      feat_batch_dedup_trash: "Batch Duplicate OS Trash",
+      feat_macos_app: "Native macOS Menu-Bar App",
+      feat_scheduled_disk_watch: "Scheduled Disk Headroom Watch",
+      feat_team_cleanup_policy: "Team Cleanup Policy Templates",
+      feat_team_audit_report: "Team Audit Report Export",
+      feat_multi_host_migration_preset: "Multi-Host Migration Presets",
+      featIncluded: "Included",
+      featLocked: "Locked",
+      enforceDev: "Dev Mode (Unrestricted)",
+      enforceStrict: "Enforced (Signed Key Required)",
+      licKvEdition: "Active Edition",
+      licKvSource: "License Key / Prefix",
+      licKvSub: "Licensed To",
+      licKvExp: "Expiry",
+      licKvSeats: "Seats",
+      licKvMode: "Enforcement Mode",
       safetyTitle: "Safety Iron Laws",
       lawDryRun: "Dry-Run preview before disk writes",
       lawTrash: "OS Trash only — never rm -rf",
@@ -92,6 +138,52 @@
       navCleanup: "红绿灯清理建议",
       navMover: "安全迁移 (C→D)",
       navLedger: "一键回滚账本",
+      navLicense: "版本与许可",
+      editionSimple: "傻瓜版 · 免费",
+      editionPro: "专业版 · 已授权",
+      editionTeam: "团队版 · 已授权",
+      licenseTitle: "版本分级与离线授权",
+      licenseSubtitle: "傻瓜版 · 专业版 · 团队版 — 100% 本地离线 Ed25519 验签（支持 DS2 单品与 DK2 全家桶），零遥测。",
+      refreshLicense: "刷新授权状态",
+      btnTeamAudit: "导出团队审计报告",
+      tierSimpleName: "Simple 傻瓜版",
+      tierSimpleSub: "免费开源 · MIT",
+      tierSimpleDesc: "包含磁盘体检、两阶段 SHA-256 精确去重、红绿灯清理建议、只读迁移预演与单条目安全移入回收站。",
+      tierProName: "Pro 专业版",
+      tierProSub: "一次买断 DS2 · 或 DK2 全家桶",
+      tierProDesc: "包含傻瓜版全部能力，解锁 SHA-256 校验安全搬家执行、一键回滚账本、批量重复清理与 macOS 原生菜单栏应用。",
+      tierTeamName: "Team 团队版",
+      tierTeamSub: "团队授权 DS2 · 或 DK2 全家桶",
+      tierTeamDesc: "包含专业版全部能力，解锁团队清理策略模板、合规审计报告导出与多主机迁移预设。",
+      tierCurrent: "当前版本",
+      licenseCardTitle: "离线 Ed25519 密钥激活",
+      licenseCardHint: "支持 DingSlim 单品密钥（DS2.*）与 DingKit 全家桶密钥（DK2.*）。内置公钥 k1 本地离线验签，永不联网回传。",
+      licenseKeyLabel: "离线授权密钥（DS2.* 或 DK2.*）",
+      activateLicense: "离线激活密钥",
+      teamAuditTitle: "团队审计报告快照",
+      feat_disk_scan: "磁盘体检与卷余量诊断",
+      feat_duplicate_finder: "两阶段 SHA-256 精确去重",
+      feat_traffic_light_advice: "红绿灯分级清理建议",
+      feat_migration_plan: "只读 Dry-Run 迁移预演",
+      feat_safe_trash_single: "单条目安全移入系统回收站",
+      feat_safe_mover_execute: "SHA-256 校验安全搬家执行",
+      feat_undo_ledger: "SQLite 一键原路回滚账本",
+      feat_batch_dedup_trash: "批量重复副本安全回收",
+      feat_macos_app: "macOS 原生菜单栏应用",
+      feat_scheduled_disk_watch: "定时磁盘余量巡检",
+      feat_team_cleanup_policy: "团队清理策略模板",
+      feat_team_audit_report: "团队合规审计报告导出",
+      feat_multi_host_migration_preset: "多主机批量迁移预设",
+      featIncluded: "已解锁",
+      featLocked: "需升级",
+      enforceDev: "本地开发模式（全功能开放）",
+      enforceStrict: "正式授权校验模式",
+      licKvEdition: "当前版本",
+      licKvSource: "密钥类型 / 前缀",
+      licKvSub: "授权对象",
+      licKvExp: "有效期至",
+      licKvSeats: "席位数",
+      licKvMode: "校验策略",
       safetyTitle: "安全铁律",
       lawDryRun: "写入前必先 Dry-Run 只读预览",
       lawTrash: "仅移入系统回收站，绝不 rm -rf",
@@ -183,6 +275,29 @@
     pendingUndoBatch: null,
     volumesData: null,
     ledgerBatches: [],
+    capabilitiesData: null,
+  };
+
+  const DEFAULT_TIERS = {
+    community: [
+      "disk_scan",
+      "duplicate_finder",
+      "traffic_light_advice",
+      "migration_plan",
+      "safe_trash_single",
+    ],
+    pro: [
+      "safe_mover_execute",
+      "undo_ledger",
+      "batch_dedup_trash",
+      "macos_app",
+      "scheduled_disk_watch",
+    ],
+    team: [
+      "team_cleanup_policy",
+      "team_audit_report",
+      "multi_host_migration_preset",
+    ],
   };
 
   function t(key) {
@@ -261,6 +376,7 @@
     if (state.cleanupData) renderCleanup();
     if (state.dupData) renderDuplicates();
     if (state.ledgerBatches.length) renderLedger();
+    renderLicenseAndTiers();
   }
 
   function applyMode() {
@@ -280,6 +396,134 @@
     });
     if (tabId === "ledger") {
       loadLedger();
+    } else if (tabId === "license") {
+      loadCapabilities();
+    }
+  }
+
+  async function loadCapabilities() {
+    try {
+      const data = await apiRequest("/api/capabilities");
+      state.capabilitiesData = data;
+      renderLicenseAndTiers();
+    } catch (err) {
+      showBanner("err", err.message);
+    }
+  }
+
+  function renderLicenseAndTiers() {
+    const cap = state.capabilitiesData || {
+      edition: "community",
+      enforced: false,
+      features: DEFAULT_TIERS.community,
+      tiers: DEFAULT_TIERS,
+      license: { reason: "no-license" },
+    };
+    const ed = cap.edition || "community";
+    const enabledSet = new Set(cap.features || []);
+    const tiers = cap.tiers || DEFAULT_TIERS;
+
+    // Topbar edition pill
+    const pill = document.getElementById("editionPill");
+    if (pill) {
+      pill.className = ed === "team" ? "edition-pill ed-team" : ed === "pro" ? "edition-pill ed-pro" : "edition-pill";
+      pill.textContent = ed === "team" ? t("editionTeam") : ed === "pro" ? t("editionPro") : t("editionSimple");
+    }
+
+    // Enforcement badge
+    const enforceBadge = document.getElementById("licenseEnforceBadge");
+    if (enforceBadge) {
+      enforceBadge.className = cap.enforced ? "badge info" : "badge neutral";
+      enforceBadge.textContent = cap.enforced ? t("enforceStrict") : t("enforceDev");
+    }
+
+    // 3-Level tier cards & feature lists
+    const tierConfigs = [
+      { key: "community", cardId: "tierCardCommunity", badgeId: "tierActiveCommunity", listId: "tierFeaturesCommunity" },
+      { key: "pro", cardId: "tierCardPro", badgeId: "tierActivePro", listId: "tierFeaturesPro" },
+      { key: "team", cardId: "tierCardTeam", badgeId: "tierActiveTeam", listId: "tierFeaturesTeam" },
+    ];
+    tierConfigs.forEach((cfg) => {
+      const card = document.getElementById(cfg.cardId);
+      const badge = document.getElementById(cfg.badgeId);
+      const ul = document.getElementById(cfg.listId);
+      if (card) card.classList.toggle("tier-current", ed === cfg.key);
+      if (badge) badge.classList.toggle("hidden", ed !== cfg.key);
+      if (!ul) return;
+      clearNode(ul);
+      (tiers[cfg.key] || []).forEach((featKey) => {
+        const unlocked = !cap.enforced || enabledSet.has(featKey);
+        const li = el("li", `tier-feat-item ${unlocked ? "tier-feat-unlocked" : "tier-feat-locked"}`);
+        li.append(
+          el("span", "", t(`feat_${featKey}`)),
+          el("span", `tier-feat-mark ${unlocked ? "unlocked" : "locked"}`, unlocked ? t("featIncluded") : t("featLocked"))
+        );
+        ul.appendChild(li);
+      });
+    });
+
+    // License metadata KV grid
+    const kv = document.getElementById("licenseKvGrid");
+    if (kv) {
+      clearNode(kv);
+      const lic = cap.license || {};
+      const prefixStr = lic.prefix
+        ? `${lic.prefix}${lic.bundle ? " (DingKit Bundle)" : " (DingSlim)"}`
+        : lic.reason || "no-license";
+      const entries = [
+        [t("licKvEdition"), ed.toUpperCase()],
+        [t("licKvMode"), cap.enforced ? t("enforceStrict") : t("enforceDev")],
+        [t("licKvSource"), prefixStr],
+        [t("licKvSub"), lic.sub || "—"],
+        [t("licKvExp"), lic.exp || "—"],
+        [t("licKvSeats"), lic.seats ? String(lic.seats) : "—"],
+      ];
+      entries.forEach(([label, val]) => {
+        const box = el("div", "kv-box");
+        box.append(el("div", "kv-label", label), el("div", "kv-val mono", val));
+        kv.appendChild(box);
+      });
+    }
+  }
+
+  async function activateLicense(evt) {
+    evt.preventDefault();
+    hideBanner();
+    const input = document.getElementById("licenseKeyInput");
+    const key = input.value.trim();
+    if (!key) return;
+    const btn = document.getElementById("activateLicenseBtn");
+    btn.disabled = true;
+    try {
+      const data = await apiRequest("/api/license", {
+        method: "POST",
+        body: { license: key },
+      });
+      input.value = "";
+      state.capabilitiesData = data.capabilities || null;
+      await loadCapabilities();
+      showBanner("ok", `Offline Ed25519 license verified & activated: ${String(data.edition || "").toUpperCase()}.`);
+    } catch (err) {
+      showBanner("err", err.message);
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
+  async function loadTeamAuditReport() {
+    hideBanner();
+    const btn = document.getElementById("exportTeamAuditBtn");
+    btn.disabled = true;
+    try {
+      const data = await apiRequest("/api/team/audit-report");
+      document.getElementById("teamAuditStamp").textContent = data.generated_at || "OK";
+      document.getElementById("teamAuditPre").textContent = JSON.stringify(data, null, 2);
+      document.getElementById("teamAuditCard").classList.remove("hidden");
+      showBanner("ok", `Team audit report generated (${data.ledger_summary ? data.ledger_summary.total_batches : 0} ledger batches).`);
+    } catch (err) {
+      showBanner("err", err.message);
+    } finally {
+      btn.disabled = false;
     }
   }
 
@@ -904,6 +1148,10 @@
     document.getElementById("linkModeSelect").addEventListener("change", invalidatePlan);
 
     document.getElementById("refreshLedgerBtn").addEventListener("click", loadLedger);
+    document.getElementById("editionPill").addEventListener("click", () => switchTab("license"));
+    document.getElementById("refreshLicenseBtn").addEventListener("click", loadCapabilities);
+    document.getElementById("licenseForm").addEventListener("submit", activateLicense);
+    document.getElementById("exportTeamAuditBtn").addEventListener("click", loadTeamAuditReport);
     document.getElementById("cancelUndoBtn").addEventListener("click", () => {
       document.getElementById("undoConfirmCard").classList.add("hidden");
       state.pendingUndoBatch = null;
@@ -918,8 +1166,16 @@
     applyI18n();
     bindEvents();
     await loadHealth();
+    await loadCapabilities();
     await loadVolumes();
     await loadLedger();
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("action") === "quick-scan") {
+      const scanInput = document.getElementById("scanPathInput");
+      if (scanInput && scanInput.value) {
+        document.getElementById("scanForm").requestSubmit();
+      }
+    }
   }
 
   document.addEventListener("DOMContentLoaded", init);

@@ -1,0 +1,38 @@
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.singleton.1.6.0.schema.json
+# WinGet singleton manifest template for DingSlim (Windows 10/11 x64 portable ZIP)
+PackageIdentifier: DingKit.DingSlim
+PackageVersion: 0.1.0
+PackageLocale: en-US
+Publisher: DingKit
+PublisherUrl: https://dingkit.dev
+PublisherSupportUrl: https://dingkit.dev
+Author: DingKit
+PackageName: DingSlim
+PackageUrl: https://dingkit.dev/dingslim
+License: MIT
+LicenseUrl: https://github.com/dingkit/dingslim/blob/main/LICENSE
+ShortDescription: Local-first Disk Doctor, Two-Stage SHA-256 Duplicate Finder, Traffic-Light Cleanup Advisor, and Safe C-to-D Mover with 1-Click Undo Ledger.
+Description: >-
+  DingSlim is a zero-telemetry, 100% local disk cleanup and safe folder migration utility for Windows and macOS.
+  Every destructive operation starts with a read-only Dry-Run preview, routes deletions strictly to the Windows Recycle Bin,
+  verifies every migrated file with SHA-256 before removing the source, and records every batch in a SQLite Undo Ledger for 1-click rollback.
+Moniker: dingslim
+Tags:
+  - disk-cleaner
+  - duplicate-finder
+  - sha256
+  - safe-mover
+  - storage
+  - local-first
+  - undo-ledger
+Installers:
+  - Architecture: x64
+    InstallerType: zip
+    NestedInstallerType: portable
+    NestedInstallerFiles:
+      - RelativeFilePath: DingSlim-0.1.0-win64\dingslim-cli.bat
+        PortableCommandAlias: dingslim
+    InstallerUrl: https://github.com/dingkit/dingslim/releases/download/v0.1.0/DingSlim-0.1.0-win64-portable.zip
+    InstallerSha256: REPLACE_WITH_RELEASE_ZIP_SHA256_UPPERCASE
+ManifestType: singleton
+ManifestVersion: 1.6.0

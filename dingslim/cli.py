@@ -4,11 +4,14 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 import webbrowser
+from pathlib import Path
 from typing import Sequence
 
-from . import __version__
+from . import __version__, edition
+from . import license as _license
 from .migrator import MigrationError, UndoLedger, execute_migration, plan_migration, undo_migration
 from .safety import SafetyError
 from .scanner import analyze_cleanup, find_duplicates, format_bytes, scan_directory
@@ -173,10 +176,59 @@ def _cmd_ledger(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_license(args: argparse.Namespace) -> int:
+    data_dir = args.data_dir or ""
+    if args.license_action == "install":
+        payload = _license.install(args.key, data_dir=data_dir)
+        out = {"ok": True, "edition": payload["ed"], "license": payload}
+        if args.json:
+            _print_json(out)
+            return 0
+        print(f"DingSlim license activated: edition={payload['ed']} prefix={payload['prefix']} exp={payload['exp']}")
+        return 0
+
+    desc = edition.describe(data_dir=data_dir)
+    if args.json:
+        _print_json(desc)
+        return 0
+    print(f"DingSlim Edition: {desc['edition']} (enforced={desc['enforced']})")
+    print(f"  Features ({len(desc['features'])}): {', '.join(desc['features'])}")
+    print(f"  License: {json.dumps(desc['license'], ensure_ascii=False)}")
+    return 0
+
+
 def _cmd_serve(args: argparse.Namespace) -> int:
-    srv = create_server(host="127.0.0.1", port=args.port, ledger_path=args.ledger)
+    srv = None
+    last_err: OSError | None = None
+    span = 20 if args.auto_port else 1
+    for offset in range(span):
+        try_port = args.port + offset
+        try:
+            srv = create_server(
+                host="127.0.0.1",
+                port=try_port,
+                ledger_path=args.ledger,
+                data_dir=args.data_dir,
+                web_dir=args.web_root,
+            )
+            break
+        except OSError as exc:
+            last_err = exc
+    if srv is None:
+        raise last_err or OSError(f"Unable to bind DingSlim server on port {args.port}")
+
     actual_port = srv.server_address[1]
     url = f"http://127.0.0.1:{actual_port}/"
+    state_file = Path(srv.data_dir) / "server.json"
+    try:
+        state_file.parent.mkdir(parents=True, exist_ok=True)
+        state_file.write_text(
+            json.dumps({"url": url, "port": actual_port, "pid": os.getpid(), "version": __version__}, indent=2),
+            encoding="utf-8",
+        )
+    except OSError:
+        pass
+
     print(f"DingSlim v{__version__} local server running at {url} (127.0.0.1 only, zero telemetry)")
     print("Press Ctrl+C to stop.")
     if args.open:
@@ -187,6 +239,11 @@ def _cmd_serve(args: argparse.Namespace) -> int:
         print("\nShutting down DingSlim server.")
     finally:
         srv.server_close()
+        try:
+            if state_file.exists():
+                state_file.unlink()
+        except OSError:
+            pass
     return 0
 
 
@@ -246,9 +303,25 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_serve = sub.add_parser("serve", help="Start the strictly local 127.0.0.1 Web UI")
     p_serve.add_argument("--port", type=int, default=8765)
+    p_serve.add_argument("--auto-port", action="store_true", help="Automatically try subsequent ports if busy")
+    p_serve.add_argument("--data-dir", default=None, help="Custom DingSlim data directory (ledger + license)")
+    p_serve.add_argument("--web-root", default=None, help="Custom Web UI assets directory")
     p_serve.add_argument("--ledger", default=None, help="Custom SQLite Undo Ledger path")
     p_serve.add_argument("--open", action="store_true", help="Open the UI in the default browser")
     p_serve.set_defaults(func=_cmd_serve)
+
+    p_lic = sub.add_parser("license", help="Inspect or install an offline DS2 / DK2 Ed25519 license key")
+    lic_sub = p_lic.add_subparsers(dest="license_action", required=True)
+    p_lic_status = lic_sub.add_parser("status", help="Show active edition and offline license details")
+    p_lic_status.add_argument("--data-dir", default=None)
+    p_lic_status.add_argument("--json", action="store_true")
+    p_lic_status.set_defaults(func=_cmd_license)
+
+    p_lic_install = lic_sub.add_parser("install", help="Verify and install a DS2 or DK2 offline license key")
+    p_lic_install.add_argument("key", help="Signed DS2.* or DK2.* license key")
+    p_lic_install.add_argument("--data-dir", default=None)
+    p_lic_install.add_argument("--json", action="store_true")
+    p_lic_install.set_defaults(func=_cmd_license)
 
     return parser
 

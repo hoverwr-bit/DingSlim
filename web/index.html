@@ -16,6 +16,7 @@
         <div class="brand-title">
           <span>DingSlim</span>
           <span class="version-pill" id="versionPill">v0.1.0</span>
+          <button type="button" class="edition-pill" id="editionPill" data-i18n="editionSimple">Simple · Free</button>
         </div>
         <div class="brand-sub" data-i18n="tagline">100% Local · Zero Telemetry · Verified Safety</div>
       </div>
@@ -58,6 +59,12 @@
           <button type="button" class="nav-btn" data-tab="ledger">
             <span class="nav-dot dot-gray" aria-hidden="true"></span>
             <span data-i18n="navLedger">Undo Ledger</span>
+          </button>
+        </li>
+        <li>
+          <button type="button" class="nav-btn" data-tab="license">
+            <span class="nav-dot dot-indigo" aria-hidden="true"></span>
+            <span data-i18n="navLicense">Plans &amp; License</span>
           </button>
         </li>
       </ul>
@@ -367,6 +374,90 @@
               <tbody id="ledgerBody"></tbody>
             </table>
           </div>
+        </div>
+      </section>
+      <!-- TAB 5: PLANS & OFFLINE ED25519 LICENSE -->
+      <section id="tab-license" class="tab-panel">
+        <div class="panel-head">
+          <div>
+            <h1 data-i18n="licenseTitle">Plans &amp; Offline License</h1>
+            <p class="subtitle" data-i18n="licenseSubtitle">Simple · Pro · Team — 100% offline Ed25519 verification (DS2 single-product &amp; DK2 DingKit Bundle), zero telemetry.</p>
+          </div>
+          <div class="btn-group">
+            <button type="button" class="btn" id="refreshLicenseBtn" data-i18n="refreshLicense">Refresh Status</button>
+            <button type="button" class="btn" id="exportTeamAuditBtn" data-i18n="btnTeamAudit">Team Audit Report</button>
+          </div>
+        </div>
+
+        <div class="tier-grid" id="tierGrid">
+          <!-- Tier 1: Simple (Community / Free) -->
+          <article class="tier-card" id="tierCardCommunity" data-tier-card="community">
+            <div class="tier-head">
+              <div>
+                <div class="tier-name" data-i18n="tierSimpleName">Simple</div>
+                <div class="tier-sub" data-i18n="tierSimpleSub">Free · MIT Open Source</div>
+              </div>
+              <span class="badge neutral tier-active-badge hidden" id="tierActiveCommunity" data-i18n="tierCurrent">Current</span>
+            </div>
+            <p class="tier-desc" data-i18n="tierSimpleDesc">Everyday Disk Doctor, exact SHA-256 duplicate detection, Traffic-Light advice, and read-only migration planning.</p>
+            <ul class="tier-features" id="tierFeaturesCommunity"></ul>
+          </article>
+
+          <!-- Tier 2: Pro -->
+          <article class="tier-card tier-featured" id="tierCardPro" data-tier-card="pro">
+            <div class="tier-head">
+              <div>
+                <div class="tier-name" data-i18n="tierProName">Pro</div>
+                <div class="tier-sub" data-i18n="tierProSub">One-Time DS2 · or DK2 Bundle</div>
+              </div>
+              <span class="badge info tier-active-badge hidden" id="tierActivePro" data-i18n="tierCurrent">Current</span>
+            </div>
+            <p class="tier-desc" data-i18n="tierProDesc">Everything in Simple, plus SHA-256 verified Safe Mover execution, 1-Click Undo Ledger, batch duplicate trash, and native macOS app.</p>
+            <ul class="tier-features" id="tierFeaturesPro"></ul>
+          </article>
+
+          <!-- Tier 3: Team -->
+          <article class="tier-card" id="tierCardTeam" data-tier-card="team">
+            <div class="tier-head">
+              <div>
+                <div class="tier-name" data-i18n="tierTeamName">Team</div>
+                <div class="tier-sub" data-i18n="tierTeamSub">DS2 Team · or DK2 Bundle</div>
+              </div>
+              <span class="badge green tier-active-badge hidden" id="tierActiveTeam" data-i18n="tierCurrent">Current</span>
+            </div>
+            <p class="tier-desc" data-i18n="tierTeamDesc">Everything in Pro, plus team cleanup policy templates, compliance audit reports, and multi-host migration presets.</p>
+            <ul class="tier-features" id="tierFeaturesTeam"></ul>
+          </article>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <div>
+              <h2 data-i18n="licenseCardTitle">Offline Ed25519 License Activation</h2>
+              <p class="muted-sm" data-i18n="licenseCardHint">Accepts DingSlim (DS2.*) and DingKit Bundle (DK2.*) keys. Verified 100% locally using embedded Ed25519 public key (k1) with zero network requests.</p>
+            </div>
+            <span class="badge neutral" id="licenseEnforceBadge">—</span>
+          </div>
+
+          <div class="kv-grid" id="licenseKvGrid"></div>
+
+          <form id="licenseForm" class="form-row">
+            <div class="field field-grow">
+              <label for="licenseKeyInput" data-i18n="licenseKeyLabel">Offline License Key (DS2.* or DK2.*)</label>
+              <input id="licenseKeyInput" type="text" placeholder="DS2.eyJ... or DK2.eyJ..." autocomplete="off" required>
+            </div>
+            <div class="field field-actions">
+              <button type="submit" class="btn primary" id="activateLicenseBtn" data-i18n="activateLicense">Activate Offline Key</button>
+            </div>
+          </form>
+        </div>
+
+        <div id="teamAuditCard" class="card hidden">
+          <div class="card-head">
+            <h2 data-i18n="teamAuditTitle">Team Audit Report Snapshot</h2>
+            <span class="badge green" id="teamAuditStamp">—</span>
+          </div>
+          <pre class="audit-pre mono" id="teamAuditPre"></pre>
         </div>
       </section>
     </main>

@@ -7,13 +7,17 @@ import json
 import os
 import platform
 import secrets
+from datetime import datetime, timezone
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
-from . import __version__
+from . import __version__, edition
+# PRO-BEGIN
+from . import license as _license
+# PRO-END
 from .migrator import MigrationError, UndoLedger, VerificationError, execute_migration, plan_migration, undo_migration
 from .safety import SafetyError, move_to_trash
 from .scanner import advise_volumes, analyze_cleanup, find_duplicates, scan_directory
@@ -35,6 +39,11 @@ _MAX_BODY_BYTES = 2 * 1024 * 1024  # 2 MiB JSON limit
 def _resolve_web_dir(web_dir: str | os.PathLike[str] | None = None) -> Path:
     if web_dir is not None:
         return Path(web_dir).resolve()
+    env_web = os.environ.get("DINGSLIM_WEB_DIR", "").strip()
+    if env_web:
+        p = Path(env_web).expanduser().resolve()
+        if p.is_dir():
+            return p
     repo_web = Path(__file__).resolve().parent.parent / "web"
     if repo_web.is_dir():
         return repo_web
@@ -45,7 +54,7 @@ def _resolve_web_dir(web_dir: str | os.PathLike[str] | None = None) -> Path:
 
 
 class DingSlimHTTPServer(ThreadingHTTPServer):
-    """Loopback-only threaded HTTP server holding CSRF token, ledger, and web root."""
+    """Loopback-only threaded HTTP server holding CSRF token, ledger, data_dir, and web root."""
 
     allow_reuse_address = True
     daemon_threads = True
@@ -58,7 +67,9 @@ class DingSlimHTTPServer(ThreadingHTTPServer):
         csrf_token: str,
         ledger: UndoLedger,
         web_dir: Path,
+        data_dir: Path | None = None,
         trash_dir: Path | None = None,
+        license_keys: dict[str, Any] | None = None,
     ) -> None:
         host = server_address[0]
         if host not in ("127.0.0.1", "localhost", "::1"):
@@ -67,7 +78,9 @@ class DingSlimHTTPServer(ThreadingHTTPServer):
         self.csrf_token = csrf_token
         self.ledger = ledger
         self.web_dir = web_dir
+        self.data_dir = data_dir if data_dir is not None else ledger.db_path.parent
         self.trash_dir = trash_dir
+        self.license_keys = license_keys
 
 
 class DingSlimRequestHandler(BaseHTTPRequestHandler):
@@ -161,12 +174,18 @@ class DingSlimRequestHandler(BaseHTTPRequestHandler):
             self._serve_static("icon.svg", "image/svg+xml; charset=utf-8")
             return
         if path == "/api/health":
+            ed_name, _ = edition.detect(
+                data_dir=os.fspath(self.server.data_dir),
+                keys=self.server.license_keys,
+            )
             self._send_json(
                 HTTPStatus.OK,
                 {
                     "ok": True,
                     "app": "DingSlim",
+                    "service": "DingSlim",
                     "version": __version__,
+                    "edition": ed_name,
                     "platform": platform.system(),
                     "home": os.fspath(Path.home()),
                 },
@@ -176,7 +195,56 @@ class DingSlimRequestHandler(BaseHTTPRequestHandler):
         if path.startswith("/api/"):
             if not self._check_origin_and_csrf():
                 return
+            data_dir_str = os.fspath(self.server.data_dir)
+            keys = self.server.license_keys
             try:
+                if path == "/api/capabilities":
+                    desc = edition.describe(data_dir=data_dir_str, keys=keys)
+                    self._send_json(
+                        HTTPStatus.OK,
+                        {
+                            "ok": True,
+                            "app": "DingSlim",
+                            "version": __version__,
+                            **desc,
+                        },
+                    )
+                    return
+                if path == "/api/license":
+                    desc = edition.describe(data_dir=data_dir_str, keys=keys)
+                    self._send_json(HTTPStatus.OK, {"ok": True, **desc})
+                    return
+                if path == "/api/team/audit-report":
+                    edition.require("team_audit_report", data_dir=data_dir_str, keys=keys)
+                    batches = self.server.ledger.list_batches(limit=200)
+                    vols = advise_volumes()
+                    ed_desc = edition.describe(data_dir=data_dir_str, keys=keys)
+                    completed = [b for b in batches if b.get("status") == "completed"]
+                    undone = [b for b in batches if b.get("status") == "undone"]
+                    failed = [b for b in batches if b.get("status") == "failed"]
+                    self._send_json(
+                        HTTPStatus.OK,
+                        {
+                            "ok": True,
+                            "generated_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                            "app": "DingSlim",
+                            "version": __version__,
+                            "platform": platform.system(),
+                            "edition": ed_desc["edition"],
+                            "license": ed_desc["license"],
+                            "volumes": vols["volumes"],
+                            "recommendation": vols["recommendation"],
+                            "ledger_summary": {
+                                "total_batches": len(batches),
+                                "completed_batches": len(completed),
+                                "undone_batches": len(undone),
+                                "failed_batches": len(failed),
+                                "completed_bytes": sum(int(b.get("total_bytes") or 0) for b in completed),
+                            },
+                            "recent_batches": batches[:25],
+                        },
+                    )
+                    return
                 if path == "/api/volumes":
                     self._send_json(HTTPStatus.OK, {"ok": True, **advise_volumes()})
                     return
@@ -185,6 +253,18 @@ class DingSlimRequestHandler(BaseHTTPRequestHandler):
                     self._send_json(HTTPStatus.OK, {"ok": True, "batches": batches})
                     return
                 self._send_json(HTTPStatus.NOT_FOUND, {"ok": False, "error": f"Unknown endpoint: {path}"})
+                return
+            except edition.EditionError as exc:
+                self._send_json(
+                    HTTPStatus.PAYMENT_REQUIRED,
+                    {
+                        "ok": False,
+                        "code": "edition_required",
+                        "feature": exc.feature,
+                        "minimum": exc.minimum,
+                        "error": exc.message,
+                    },
+                )
                 return
             except Exception as exc:
                 self._send_json(HTTPStatus.INTERNAL_SERVER_ERROR, {"ok": False, "error": str(exc)})
@@ -207,7 +287,33 @@ class DingSlimRequestHandler(BaseHTTPRequestHandler):
             self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": str(exc)})
             return
 
+        data_dir_str = os.fspath(self.server.data_dir)
+        keys = self.server.license_keys
+
         try:
+            # PRO-BEGIN
+            if path == "/api/license":
+                key = str(body.get("license") or body.get("key") or "").strip()
+                if not key:
+                    self._send_json(
+                        HTTPStatus.BAD_REQUEST,
+                        {"ok": False, "code": "license_missing", "error": "License key is required."},
+                    )
+                    return
+                payload = _license.install(key, data_dir=data_dir_str, keys=keys)
+                desc = edition.describe(data_dir=data_dir_str, keys=keys)
+                self._send_json(
+                    HTTPStatus.OK,
+                    {
+                        "ok": True,
+                        "edition": payload["ed"],
+                        "license": payload,
+                        "capabilities": desc,
+                    },
+                )
+                return
+            # PRO-END
+
             if path == "/api/scan":
                 target = str(body.get("path") or Path.home())
                 max_depth = int(body.get("max_depth", 6))
@@ -251,6 +357,10 @@ class DingSlimRequestHandler(BaseHTTPRequestHandler):
                     self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": "Provide a non-empty 'paths' list."})
                     return
                 dry_run = bool(body.get("dry_run", True))
+                if len(raw_paths) > 1:
+                    edition.require("batch_dedup_trash", data_dir=data_dir_str, keys=keys)
+                else:
+                    edition.require("safe_trash_single", data_dir=data_dir_str, keys=keys)
                 results = []
                 blocked = []
                 for p in raw_paths:
@@ -286,6 +396,7 @@ class DingSlimRequestHandler(BaseHTTPRequestHandler):
                 return
 
             if path == "/api/migrate/execute":
+                edition.require("safe_mover_execute", data_dir=data_dir_str, keys=keys)
                 source = str(body.get("source", "")).strip()
                 dest = str(body.get("dest", "")).strip()
                 link_mode = str(body.get("link_mode", "auto")).strip()
@@ -307,6 +418,7 @@ class DingSlimRequestHandler(BaseHTTPRequestHandler):
                 return
 
             if path == "/api/migrate/undo":
+                edition.require("undo_ledger", data_dir=data_dir_str, keys=keys)
                 batch_id = str(body.get("batch_id", "")).strip()
                 if not batch_id:
                     self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": "'batch_id' is required."})
@@ -316,6 +428,17 @@ class DingSlimRequestHandler(BaseHTTPRequestHandler):
                 return
 
             self._send_json(HTTPStatus.NOT_FOUND, {"ok": False, "error": f"Unknown endpoint: {path}"})
+        except edition.EditionError as exc:
+            self._send_json(
+                HTTPStatus.PAYMENT_REQUIRED,
+                {
+                    "ok": False,
+                    "code": "edition_required",
+                    "feature": exc.feature,
+                    "minimum": exc.minimum,
+                    "error": exc.message,
+                },
+            )
         except SafetyError as exc:
             self._send_json(HTTPStatus.FORBIDDEN, {"ok": False, "error": str(exc)})
         except (VerificationError, MigrationError) as exc:
@@ -331,13 +454,20 @@ def create_server(
     host: str = "127.0.0.1",
     port: int = 8765,
     ledger_path: str | os.PathLike[str] | None = None,
+    data_dir: str | os.PathLike[str] | None = None,
     token: str | None = None,
     web_dir: str | os.PathLike[str] | None = None,
     trash_dir: str | os.PathLike[str] | None = None,
+    license_keys: dict[str, Any] | None = None,
 ) -> DingSlimHTTPServer:
     """Create a strictly local loopback DingSlim HTTP server."""
     csrf_token = token or secrets.token_urlsafe(32)
+    resolved_data_dir = Path(data_dir).expanduser().resolve() if data_dir is not None else None
+    if ledger_path is None and resolved_data_dir is not None:
+        ledger_path = resolved_data_dir / "ledger.sqlite3"
     ledger = UndoLedger(ledger_path)
+    if resolved_data_dir is None:
+        resolved_data_dir = ledger.db_path.parent
     resolved_web = _resolve_web_dir(web_dir)
     resolved_trash = Path(trash_dir) if trash_dir is not None else None
     return DingSlimHTTPServer(
@@ -346,5 +476,7 @@ def create_server(
         csrf_token=csrf_token,
         ledger=ledger,
         web_dir=resolved_web,
+        data_dir=resolved_data_dir,
         trash_dir=resolved_trash,
+        license_keys=license_keys,
     )
