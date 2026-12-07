@@ -1,0 +1,19 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "dingslim"
+version = "0.1.0"
+description = "Cross-platform Disk Doctor, Two-Stage SHA-256 Duplicate Finder, Traffic-Light Cleanup Advisor, and Safe C-to-D / External Volume Mover with 1-Click Undo Ledger."
+readme = "README.md"
+requires-python = ">=3.9"
+license = { text = "MIT" }
+authors = [{ name = "DingKit" }]
+keywords = ["disk-doctor", "duplicate-finder", "sha256", "safe-mover", "undo-ledger", "local-first"]
+
+[project.scripts]
+dingslim = "dingslim.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["dingslim*"]

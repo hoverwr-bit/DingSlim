@@ -1,0 +1,926 @@
+"use strict";
+
+(function () {
+  const I18N = {
+    en: {
+      tagline: "100% Local · Zero Telemetry · Verified Safety",
+      modeSimple: "Simple",
+      modeExpert: "Expert",
+      navCheckup: "Disk Checkup",
+      navCleanup: "Cleanup Advisor",
+      navMover: "Safe Mover",
+      navLedger: "Undo Ledger",
+      safetyTitle: "Safety Iron Laws",
+      lawDryRun: "Dry-Run preview before disk writes",
+      lawTrash: "OS Trash only — never rm -rf",
+      lawVerify: "SHA-256 verify before removing source",
+      lawUndo: "1-click Undo Ledger rollback",
+      checkupTitle: "Disk Checkup",
+      checkupSubtitle: "See where your storage went, inspect volume headroom, and find exact SHA-256 duplicates.",
+      refreshVolumes: "Refresh Volumes",
+      scanCardTitle: "Scan a Folder",
+      scanPathLabel: "Target Folder Path",
+      maxDepthLabel: "Max Depth",
+      largeMbLabel: "Large File (MB)",
+      runScan: "Run Disk Scan",
+      scanning: "Scanning…",
+      kpiTotalSize: "Scanned Size",
+      kpiFiles: "Files / Folders",
+      kpiGreen: "Safe Reclaimable (Green)",
+      kpiDuplicates: "Exact Duplicates",
+      largestFolders: "Largest Folders",
+      largestFiles: "Largest Files",
+      emptyScanHint: "Run a folder scan above to inspect storage breakdown.",
+      colPath: "Path",
+      colFiles: "Files",
+      colSize: "Size",
+      colStatus: "Status",
+      colTier: "Tier",
+      colReason: "Reason & Guidance",
+      colFile: "File",
+      colBatch: "Batch ID",
+      colTime: "Timestamp",
+      colRoute: "Source → Destination",
+      colAction: "Action",
+      dupSectionTitle: "Two-Stage SHA-256 Exact Duplicates",
+      dupFunnelHint: "Size grouping → 64 KB head+tail partial hash → Full SHA-256 verification",
+      previewTrashDups: "Dry-Run Trash Duplicates",
+      emptyDupHint: "No exact duplicates found yet. Run a scan to check.",
+      cleanupTitle: "Traffic-Light Cleanup Advisor",
+      cleanupSubtitle: "Plain-language suggestions with zero scareware. Red items are locked and never auto-selected.",
+      selectGreen: "Select Green Only",
+      previewTrash: "Dry-Run OS Trash",
+      trashPreviewTitle: "OS Trash Dry-Run Preview",
+      trashPreviewNotice: "Items will be moved to your OS Trash / Recycle Bin (never rm -rf). Verify exact paths and SHA-256 hashes before confirming.",
+      cancel: "Cancel",
+      confirmTrash: "Confirm Move to OS Trash",
+      emptyCleanupHint: "Run a Disk Checkup scan first to generate Green, Amber, and Red suggestions.",
+      moverTitle: "Safe C-to-D & External Volume Mover",
+      moverSubtitle: "Copy → Per-file SHA-256 Verify → Atomic Rename → Optional Junction/Symlink → SQLite Undo Ledger.",
+      presetsTitle: "Smart Folder Presets",
+      presetsHint: "Click a detected folder to fill Source",
+      moverFormTitle: "Step 1 · Dry-Run Migration Plan (Read-Only)",
+      sourceLabel: "Source Folder or File",
+      destLabel: "Destination Volume / Parent Folder",
+      linkModeLabel: "Link Strategy After Verified Move",
+      noteLabel: "Ledger Note (Optional)",
+      btnPlanMove: "Run Dry-Run Plan",
+      btnExecuteMove: "Step 2 · Execute Verified Move",
+      planSummaryTitle: "Dry-Run Verification Preview",
+      ledgerTitle: "1-Click Undo Ledger",
+      ledgerSubtitle: "Every verified migration is recorded in a local SQLite ledger. Restore original paths byte-for-byte with SHA-256 verification.",
+      refreshLedger: "Refresh Ledger",
+      undoConfirmTitle: "Confirm Verified 1-Click Undo",
+      confirmUndo: "Restore Original Path (SHA-256 Verified)",
+      emptyLedgerHint: "No migrations recorded yet. Completed Safe Mover batches appear here for 1-click Undo.",
+      statusOk: "Normal",
+      statusLocked: "Locked",
+      tierGreen: "Green · Safe",
+      tierAmber: "Amber · Review",
+      tierRed: "Red · Locked",
+      roleKeep: "Keep",
+      roleDup: "Duplicate",
+      undoBtn: "1-Click Undo",
+      planReady: "Ready to Move",
+      planBlocked: "Blocked",
+    },
+    zh: {
+      tagline: "100% 本地运行 · 零遥测 · SHA-256 校验安全",
+      modeSimple: "简洁模式",
+      modeExpert: "专家模式",
+      navCheckup: "磁盘体检",
+      navCleanup: "红绿灯清理建议",
+      navMover: "安全迁移 (C→D)",
+      navLedger: "一键回滚账本",
+      safetyTitle: "安全铁律",
+      lawDryRun: "写入前必先 Dry-Run 只读预览",
+      lawTrash: "仅移入系统回收站，绝不 rm -rf",
+      lawVerify: "迁移逐文件 SHA-256 校验后才动源",
+      lawUndo: "SQLite 账本支持一键原路回滚",
+      checkupTitle: "磁盘体检",
+      checkupSubtitle: "一眼看清空间占用、各盘余量与两阶段 SHA-256 精确重复文件。",
+      refreshVolumes: "刷新卷余量",
+      scanCardTitle: "扫描指定目录",
+      scanPathLabel: "目标目录路径",
+      maxDepthLabel: "最大深度",
+      largeMbLabel: "大文件阈值 (MB)",
+      runScan: "开始体检扫描",
+      scanning: "扫描中…",
+      kpiTotalSize: "已扫描体积",
+      kpiFiles: "文件 / 目录数",
+      kpiGreen: "可安全回收（绿灯）",
+      kpiDuplicates: "精确重复文件",
+      largestFolders: "最大文件夹",
+      largestFiles: "最大单文件",
+      emptyScanHint: "在上方输入目录并点击扫描，查看空间占比。",
+      colPath: "路径",
+      colFiles: "文件数",
+      colSize: "大小",
+      colStatus: "状态",
+      colTier: "等级",
+      colReason: "说明与建议",
+      colFile: "文件",
+      colBatch: "批次号",
+      colTime: "时间",
+      colRoute: "源路径 → 目标路径",
+      colAction: "操作",
+      dupSectionTitle: "两阶段 SHA-256 精确去重",
+      dupFunnelHint: "按大小分组 → 首尾 64 KB 局部哈希 → 全量 SHA-256 校验",
+      previewTrashDups: "预演将重复副本移入回收站",
+      emptyDupHint: "暂无精确重复文件，点击上方扫描进行检测。",
+      cleanupTitle: "红绿灯清理建议",
+      cleanupSubtitle: "人话分级、零恐吓营销；红灯保护项永久锁定，绝不自动勾选。",
+      selectGreen: "仅选绿灯项",
+      previewTrash: "Dry-Run 回收站预演",
+      trashPreviewTitle: "移入系统回收站预演确认",
+      trashPreviewNotice: "所选条目将移入系统废纸篓/回收站（绝不物理删除），请核对路径与 SHA-256 后确认。",
+      cancel: "取消",
+      confirmTrash: "确认移入系统回收站",
+      emptyCleanupHint: "请先在「磁盘体检」运行扫描，生成绿/黄/红灯建议。",
+      moverTitle: "安全 C→D / 外置盘搬家",
+      moverSubtitle: "复制 → 逐文件 SHA-256 校验 → 原子改名 → 可选 Junction/软链 → 写入回滚账本。",
+      presetsTitle: "常用大目录快捷预设",
+      presetsHint: "点击已检测到的目录自动填入源路径",
+      moverFormTitle: "第 1 步 · 只读 Dry-Run 迁移预演",
+      sourceLabel: "源目录或文件",
+      destLabel: "目标盘 / 目标父目录",
+      linkModeLabel: "迁移完成后的链接策略",
+      noteLabel: "账本备注（可选）",
+      btnPlanMove: "生成只读迁移预演",
+      btnExecuteMove: "第 2 步 · 执行 SHA-256 校验迁移",
+      planSummaryTitle: "Dry-Run 校验预演报告",
+      ledgerTitle: "一键回滚账本",
+      ledgerSubtitle: "每次成功迁移均记录在本地 SQLite 账本中，支持逐字节 SHA-256 校验还原。",
+      refreshLedger: "刷新账本",
+      undoConfirmTitle: "确认一键校验回滚",
+      confirmUndo: "原路还原（SHA-256 逐文件校验）",
+      emptyLedgerHint: "尚无迁移记录。完成安全搬家后，批次会出现在这里支持一键撤销。",
+      statusOk: "正常",
+      statusLocked: "已锁定",
+      tierGreen: "绿灯 · 可清理",
+      tierAmber: "黄灯 · 请核对",
+      tierRed: "红灯 · 已锁定",
+      roleKeep: "保留",
+      roleDup: "重复副本",
+      undoBtn: "一键撤销",
+      planReady: "可执行迁移",
+      planBlocked: "已拦截",
+    },
+  };
+
+  const state = {
+    lang: localStorage.getItem("dingslim.lang") === "zh" ? "zh" : "en",
+    mode: localStorage.getItem("dingslim.mode") === "expert" ? "expert" : "simple",
+    csrfToken: "",
+    activeTab: "checkup",
+    scanData: null,
+    dupData: null,
+    cleanupData: null,
+    cleanupFilter: "all",
+    selectedCleanupPaths: new Set(),
+    pendingTrashPaths: [],
+    currentPlan: null,
+    pendingUndoBatch: null,
+    volumesData: null,
+    ledgerBatches: [],
+  };
+
+  function t(key) {
+    return (I18N[state.lang] && I18N[state.lang][key]) || I18N.en[key] || key;
+  }
+
+  function formatBytes(bytes) {
+    const n = Number(bytes || 0);
+    if (!Number.isFinite(n) || n <= 0) return "0 B";
+    const units = ["B", "KB", "MB", "GB", "TB", "PB"];
+    let val = n;
+    let idx = 0;
+    while (val >= 1024 && idx < units.length - 1) {
+      val /= 1024;
+      idx += 1;
+    }
+    return idx === 0 ? `${Math.round(val)} B` : `${val.toFixed(1)} ${units[idx]}`;
+  }
+
+  function el(tag, className, text) {
+    const node = document.createElement(tag);
+    if (className) node.className = className;
+    if (text !== undefined && text !== null) node.textContent = String(text);
+    return node;
+  }
+
+  function clearNode(node) {
+    while (node.firstChild) {
+      node.removeChild(node.firstChild);
+    }
+  }
+
+  function showBanner(type, message) {
+    const box = document.getElementById("globalBanner");
+    box.className = `banner ${type}`;
+    box.textContent = message;
+  }
+
+  function hideBanner() {
+    const box = document.getElementById("globalBanner");
+    box.className = "banner hidden";
+    box.textContent = "";
+  }
+
+  async function apiRequest(url, options) {
+    const opts = options || {};
+    const headers = Object.assign(
+      {
+        "X-DingSlim-Token": state.csrfToken,
+      },
+      opts.headers || {}
+    );
+    if (opts.body !== undefined) {
+      headers["Content-Type"] = "application/json";
+    }
+    const resp = await fetch(url, {
+      method: opts.method || "GET",
+      headers,
+      body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
+    });
+    const data = await resp.json().catch(() => ({ ok: false, error: `HTTP ${resp.status}` }));
+    if (!resp.ok) {
+      throw new Error(data.error || `Request failed (${resp.status})`);
+    }
+    return data;
+  }
+
+  function applyI18n() {
+    document.documentElement.lang = state.lang === "zh" ? "zh-CN" : "en";
+    document.querySelectorAll("[data-i18n]").forEach((node) => {
+      const key = node.getAttribute("data-i18n");
+      if (key) node.textContent = t(key);
+    });
+    document.getElementById("langEnBtn").classList.toggle("active", state.lang === "en");
+    document.getElementById("langZhBtn").classList.toggle("active", state.lang === "zh");
+    if (state.cleanupData) renderCleanup();
+    if (state.dupData) renderDuplicates();
+    if (state.ledgerBatches.length) renderLedger();
+  }
+
+  function applyMode() {
+    document.body.classList.toggle("mode-expert", state.mode === "expert");
+    document.body.classList.toggle("mode-simple", state.mode !== "expert");
+    document.getElementById("modeSimpleBtn").classList.toggle("active", state.mode === "simple");
+    document.getElementById("modeExpertBtn").classList.toggle("active", state.mode === "expert");
+  }
+
+  function switchTab(tabId) {
+    state.activeTab = tabId;
+    document.querySelectorAll(".nav-btn").forEach((btn) => {
+      btn.classList.toggle("active", btn.getAttribute("data-tab") === tabId);
+    });
+    document.querySelectorAll(".tab-panel").forEach((panel) => {
+      panel.classList.toggle("active", panel.id === `tab-${tabId}`);
+    });
+    if (tabId === "ledger") {
+      loadLedger();
+    }
+  }
+
+  async function loadHealth() {
+    const resp = await fetch("/api/health");
+    const data = await resp.json();
+    if (data.version) {
+      document.getElementById("versionPill").textContent = `v${data.version}`;
+    }
+    const scanInput = document.getElementById("scanPathInput");
+    if (data.home && !scanInput.value) {
+      scanInput.value = data.home;
+    }
+  }
+
+  async function loadVolumes() {
+    try {
+      const data = await apiRequest("/api/volumes");
+      state.volumesData = data;
+      renderVolumes(data);
+      renderPresets(data.presets || []);
+    } catch (err) {
+      showBanner("err", err.message);
+    }
+  }
+
+  function renderVolumes(data) {
+    const grid = document.getElementById("volumesGrid");
+    const banner = document.getElementById("volumeAdviceBanner");
+    clearNode(grid);
+
+    const rec = data.recommendation;
+    if (rec && rec.message) {
+      banner.className = rec.needed ? "callout callout-amber" : "callout callout-green";
+      banner.textContent = rec.message;
+    } else {
+      banner.className = "callout hidden";
+    }
+
+    (data.volumes || []).forEach((vol) => {
+      const card = el("div", "vol-card");
+      const head = el("div", "vol-head");
+      const title = el("div", "vol-mount", `${vol.label} (${vol.mount})`);
+      title.title = vol.mount;
+
+      const healthCls =
+        vol.health === "critical" ? "red" : vol.health === "warning" ? "amber" : "green";
+      const badge = el("span", `badge ${healthCls}`, `${vol.used_pct}%`);
+      head.append(title, badge);
+
+      const prog = document.createElement("progress");
+      prog.className = `vol-progress health-${vol.health || "healthy"}`;
+      prog.max = 100;
+      prog.value = Math.min(100, Math.max(0, Number(vol.used_pct || 0)));
+
+      const meta = el("div", "vol-meta");
+      meta.append(
+        el("span", "", `${formatBytes(vol.free_bytes)} free`),
+        el("span", "", `${formatBytes(vol.total_bytes)} total`)
+      );
+      card.append(head, prog, meta);
+      grid.appendChild(card);
+    });
+  }
+
+  function renderPresets(presets) {
+    const wrap = document.getElementById("presetsWrap");
+    clearNode(wrap);
+    if (!presets.length) {
+      wrap.appendChild(el("span", "muted-sm", "—"));
+      return;
+    }
+    presets.forEach((p) => {
+      const btn = el("button", "preset-chip", p.label);
+      btn.type = "button";
+      btn.disabled = !p.exists;
+      btn.title = p.exists ? p.path : `${p.path} (not found)`;
+      btn.addEventListener("click", () => {
+        document.getElementById("moveSourceInput").value = p.path;
+        if (p.recommended_link) {
+          document.getElementById("linkModeSelect").value = p.recommended_link;
+        }
+        invalidatePlan();
+      });
+      wrap.appendChild(btn);
+    });
+  }
+
+  async function runScan(evt) {
+    evt.preventDefault();
+    hideBanner();
+    const pathVal = document.getElementById("scanPathInput").value.trim();
+    if (!pathVal) return;
+
+    const btn = document.getElementById("runScanBtn");
+    btn.disabled = true;
+    btn.textContent = t("scanning");
+    try {
+      const payload = {
+        path: pathVal,
+        max_depth: Number(document.getElementById("scanDepthInput").value || 6),
+        large_file_mb: Number(document.getElementById("largeMbInput").value || 100),
+      };
+      const data = await apiRequest("/api/scan", { method: "POST", body: payload });
+      state.scanData = data.scan;
+      state.dupData = data.duplicates;
+      state.cleanupData = data.cleanup;
+      state.selectedCleanupPaths = new Set();
+      renderScanResults();
+      renderDuplicates();
+      renderCleanup();
+      showBanner("ok", `Scan complete in ${data.scan.elapsed_ms} ms (${data.scan.scanned_files} files).`);
+    } catch (err) {
+      showBanner("err", err.message);
+    } finally {
+      btn.disabled = false;
+      btn.textContent = t("runScan");
+    }
+  }
+
+  function renderScanResults() {
+    const scan = state.scanData;
+    const dup = state.dupData;
+    const cleanup = state.cleanupData;
+    if (!scan) return;
+
+    document.getElementById("scanElapsedBadge").textContent = `${scan.elapsed_ms} ms`;
+    document.getElementById("kpiTotalSize").textContent = formatBytes(scan.total_bytes);
+    document.getElementById("kpiFiles").textContent = `${scan.scanned_files} / ${scan.scanned_dirs}`;
+    document.getElementById("kpiGreen").textContent = cleanup
+      ? `${formatBytes(cleanup.summary.green_bytes)} (${cleanup.summary.green_count})`
+      : "—";
+    document.getElementById("kpiDuplicates").textContent = dup
+      ? `${formatBytes(dup.stage_stats.reclaimable_bytes)} (${dup.stage_stats.reclaimable_files})`
+      : "—";
+
+    const fBody = document.getElementById("largestFoldersBody");
+    clearNode(fBody);
+    const folders = scan.largest_folders || [];
+    document.getElementById("largestFoldersEmpty").classList.toggle("hidden", folders.length > 0);
+    document.getElementById("largestFoldersWrap").classList.toggle("hidden", folders.length === 0);
+    folders.slice(0, 15).forEach((item) => {
+      const tr = document.createElement("tr");
+      const tdPath = el("td", "path-cell mono", item.rel_path);
+      tdPath.title = item.path;
+      const tdCount = el("td", "num", item.file_count);
+      const tdSize = el("td", "num", formatBytes(item.size_bytes));
+      const tdStat = document.createElement("td");
+      tdStat.appendChild(
+        el("span", item.protected ? "badge red" : "badge neutral", item.protected ? t("statusLocked") : t("statusOk"))
+      );
+      tr.append(tdPath, tdCount, tdSize, tdStat);
+      fBody.appendChild(tr);
+    });
+
+    const flBody = document.getElementById("largestFilesBody");
+    clearNode(flBody);
+    const files = scan.largest_files || [];
+    document.getElementById("largestFilesEmpty").classList.toggle("hidden", files.length > 0);
+    document.getElementById("largestFilesWrap").classList.toggle("hidden", files.length === 0);
+    files.slice(0, 15).forEach((item) => {
+      const tr = document.createElement("tr");
+      const tdPath = el("td", "path-cell mono", item.rel_path);
+      tdPath.title = item.path;
+      const tdSize = el("td", "num", formatBytes(item.size_bytes));
+      const tdStat = document.createElement("td");
+      tdStat.appendChild(
+        el("span", item.protected ? "badge red" : "badge neutral", item.protected ? t("statusLocked") : t("statusOk"))
+      );
+      tr.append(tdPath, tdSize, tdStat);
+      flBody.appendChild(tr);
+    });
+  }
+
+  function renderDuplicates() {
+    const dup = state.dupData;
+    const container = document.getElementById("dupGroupsList");
+    const empty = document.getElementById("dupEmpty");
+    const btn = document.getElementById("trashDupPreviewBtn");
+    clearNode(container);
+
+    if (!dup) {
+      empty.classList.remove("hidden");
+      container.classList.add("hidden");
+      btn.disabled = true;
+      return;
+    }
+
+    const st = dup.stage_stats;
+    document.getElementById("dupFunnelSummary").textContent =
+      `${st.total_files_scanned} scanned → ${st.size_candidates} size matches → ${st.partial_hash_candidates} 64KB matches → ${st.confirmed_groups} exact SHA-256 groups (${formatBytes(st.reclaimable_bytes)} reclaimable)`;
+
+    const groups = dup.groups || [];
+    empty.classList.toggle("hidden", groups.length > 0);
+    container.classList.toggle("hidden", groups.length === 0);
+    btn.disabled = st.reclaimable_files === 0;
+    btn.title = st.reclaimable_files === 0 ? "No reclaimable duplicates found" : "Preview moving duplicate copies to OS Trash";
+
+    groups.forEach((grp) => {
+      const box = el("div", "dup-group");
+      const head = el("div", "dup-group-head");
+      const left = el("div", "", `${formatBytes(grp.size_bytes)} × ${grp.count} copies (${formatBytes(grp.reclaimable_bytes)} reclaimable)`);
+      const hashBadge = el("span", "badge info mono expert-only", `sha256:${grp.sha256.slice(0, 16)}…`);
+      head.append(left, hashBadge);
+
+      const ul = el("ul", "dup-file-list");
+      grp.files.forEach((f) => {
+        const li = el("li", "dup-file-row");
+        const pSpan = el("span", "mono path-cell", f.rel_path);
+        pSpan.title = f.path;
+        const badge = el(
+          "span",
+          f.role === "keep" ? "badge green" : "badge amber",
+          f.role === "keep" ? t("roleKeep") : t("roleDup")
+        );
+        li.append(pSpan, badge);
+        ul.appendChild(li);
+      });
+      box.append(head, ul);
+      container.appendChild(box);
+    });
+  }
+
+  function renderCleanup() {
+    const cleanup = state.cleanupData;
+    const empty = document.getElementById("cleanupEmpty");
+    const wrap = document.getElementById("cleanupWrap");
+    const tbody = document.getElementById("cleanupBody");
+    clearNode(tbody);
+
+    if (!cleanup) {
+      empty.classList.remove("hidden");
+      wrap.classList.add("hidden");
+      document.getElementById("selectGreenBtn").disabled = true;
+      document.getElementById("trashDryRunBtn").disabled = true;
+      return;
+    }
+
+    const s = cleanup.summary;
+    const allItems = cleanup.items || [];
+    document.getElementById("filterAllBtn").textContent = `All (${allItems.length})`;
+    document.getElementById("filterGreenBtn").textContent = `${t("tierGreen")} (${s.green_count})`;
+    document.getElementById("filterAmberBtn").textContent = `${t("tierAmber")} (${s.amber_count})`;
+    document.getElementById("filterRedBtn").textContent = `${t("tierRed")} (${s.red_count})`;
+    document.getElementById("selectGreenBtn").disabled = s.green_count === 0;
+
+    const filtered = allItems.filter((item) => state.cleanupFilter === "all" || item.tier === state.cleanupFilter);
+    empty.classList.toggle("hidden", filtered.length > 0);
+    wrap.classList.toggle("hidden", filtered.length === 0);
+
+    filtered.forEach((item) => {
+      const tr = document.createElement("tr");
+      if (item.locked) tr.className = "row-locked";
+
+      const tdCheck = document.createElement("td");
+      const cb = document.createElement("input");
+      cb.type = "checkbox";
+      cb.disabled = Boolean(item.locked);
+      cb.checked = !item.locked && state.selectedCleanupPaths.has(item.path);
+      cb.title = item.locked ? item.reason : item.path;
+      cb.addEventListener("change", () => {
+        if (cb.checked) state.selectedCleanupPaths.add(item.path);
+        else state.selectedCleanupPaths.delete(item.path);
+        updateTrashButtonState();
+      });
+      tdCheck.appendChild(cb);
+
+      const tdTier = document.createElement("td");
+      const tierLabel = item.tier === "green" ? t("tierGreen") : item.tier === "amber" ? t("tierAmber") : t("tierRed");
+      tdTier.appendChild(el("span", `badge ${item.tier}`, tierLabel));
+
+      const tdPath = el("td", "path-cell mono", item.rel_path);
+      tdPath.title = item.path;
+
+      const tdSize = el("td", "num", formatBytes(item.size_bytes));
+      const tdReason = document.createElement("td");
+      tdReason.appendChild(el("div", "", item.reason));
+      tdReason.appendChild(el("div", "muted-sm", item.action_hint));
+
+      const tdSha = el("td", "mono expert-only", item.sha256 ? item.sha256.slice(0, 14) + "…" : "—");
+      if (item.sha256) tdSha.title = item.sha256;
+
+      tr.append(tdCheck, tdTier, tdPath, tdSize, tdReason, tdSha);
+      tbody.appendChild(tr);
+    });
+
+    updateTrashButtonState();
+  }
+
+  function updateTrashButtonState() {
+    const btn = document.getElementById("trashDryRunBtn");
+    const count = state.selectedCleanupPaths.size;
+    btn.disabled = count === 0;
+    btn.title = count === 0 ? "Select at least one non-locked item" : `Preview trashing ${count} selected item(s)`;
+  }
+
+  async function openTrashPreview(paths) {
+    if (!paths.length) return;
+    hideBanner();
+    try {
+      const data = await apiRequest("/api/trash", {
+        method: "POST",
+        body: { paths, dry_run: true },
+      });
+      state.pendingTrashPaths = (data.results || []).map((r) => r.source);
+      const tbody = document.getElementById("trashPreviewBody");
+      clearNode(tbody);
+      (data.results || []).forEach((r) => {
+        const tr = document.createElement("tr");
+        const tdPath = el("td", "mono path-cell", r.source);
+        tdPath.title = r.source;
+        const tdSize = el("td", "num", formatBytes(r.size_bytes));
+        const tdSha = el("td", "mono expert-only", r.sha256 ? r.sha256.slice(0, 16) + "…" : "—");
+        tr.append(tdPath, tdSize, tdSha);
+        tbody.appendChild(tr);
+      });
+      document.getElementById("trashPreviewMeta").textContent =
+        `${data.results.length} item(s) · ${formatBytes(data.total_bytes)}`;
+      document.getElementById("trashPreviewCard").classList.remove("hidden");
+      switchTab("cleanup");
+      if (data.blocked && data.blocked.length) {
+        showBanner("err", `Blocked ${data.blocked.length} protected item(s): ${data.blocked[0].error}`);
+      }
+    } catch (err) {
+      showBanner("err", err.message);
+    }
+  }
+
+  async function confirmTrashExecution() {
+    if (!state.pendingTrashPaths.length) return;
+    const btn = document.getElementById("confirmTrashBtn");
+    btn.disabled = true;
+    try {
+      const data = await apiRequest("/api/trash", {
+        method: "POST",
+        body: { paths: state.pendingTrashPaths, dry_run: false },
+      });
+      document.getElementById("trashPreviewCard").classList.add("hidden");
+      state.pendingTrashPaths = [];
+      state.selectedCleanupPaths = new Set();
+      showBanner("ok", `Moved ${data.results.length} item(s) (${formatBytes(data.total_bytes)}) to OS Trash.`);
+      // Re-scan automatically if a scan path is set
+      if (state.scanData && state.scanData.root) {
+        document.getElementById("scanPathInput").value = state.scanData.root;
+        document.getElementById("scanForm").requestSubmit();
+      }
+    } catch (err) {
+      showBanner("err", err.message);
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
+  function invalidatePlan() {
+    state.currentPlan = null;
+    document.getElementById("executeMoveBtn").disabled = true;
+    document.getElementById("movePlanCard").classList.add("hidden");
+  }
+
+  async function runMovePlan(evt) {
+    evt.preventDefault();
+    hideBanner();
+    const source = document.getElementById("moveSourceInput").value.trim();
+    const dest = document.getElementById("moveDestInput").value.trim();
+    const link_mode = state.mode === "expert" ? document.getElementById("linkModeSelect").value : "auto";
+    if (!source || !dest) return;
+
+    const btn = document.getElementById("planMoveBtn");
+    btn.disabled = true;
+    try {
+      const data = await apiRequest("/api/migrate/plan", {
+        method: "POST",
+        body: { source, dest, link_mode },
+      });
+      state.currentPlan = data.plan;
+      renderMovePlan(data.plan);
+    } catch (err) {
+      invalidatePlan();
+      showBanner("err", err.message);
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
+  function renderMovePlan(plan) {
+    const card = document.getElementById("movePlanCard");
+    card.classList.remove("hidden");
+
+    const badge = document.getElementById("planReadyBadge");
+    badge.className = plan.ready ? "badge green" : "badge red";
+    badge.textContent = plan.ready ? t("planReady") : t("planBlocked");
+
+    const errBox = document.getElementById("planErrorsBox");
+    if (plan.errors && plan.errors.length) {
+      errBox.classList.remove("hidden");
+      errBox.textContent = plan.errors.join(" | ");
+    } else {
+      errBox.classList.add("hidden");
+    }
+
+    const warnBox = document.getElementById("planWarningsBox");
+    if (plan.warnings && plan.warnings.length) {
+      warnBox.classList.remove("hidden");
+      warnBox.textContent = plan.warnings.join(" | ");
+    } else {
+      warnBox.classList.add("hidden");
+    }
+
+    const kv = document.getElementById("planKvGrid");
+    clearNode(kv);
+    const kvEntries = [
+      ["Source", plan.source_path],
+      ["Destination", plan.dest_path],
+      ["Files / Size", `${plan.file_count} file(s) · ${formatBytes(plan.total_bytes)}`],
+      ["Dest Free Space", `${formatBytes(plan.dest_free_bytes)} (${plan.has_enough_space ? "OK" : "Insufficient"})`],
+      ["Link Mode", plan.effective_link_mode],
+      ["Manifest SHA-256", plan.manifest_sha256.slice(0, 20) + "…"],
+    ];
+    kvEntries.forEach(([label, val]) => {
+      const box = el("div", "kv-box");
+      box.append(el("div", "kv-label", label), el("div", "kv-val mono", val));
+      kv.appendChild(box);
+    });
+
+    const tbody = document.getElementById("planFilesBody");
+    clearNode(tbody);
+    (plan.files || []).slice(0, 50).forEach((f) => {
+      const tr = document.createElement("tr");
+      tr.append(
+        el("td", "mono path-cell", f.rel_path),
+        el("td", "num", formatBytes(f.size_bytes)),
+        el("td", "mono expert-only", f.source_sha256.slice(0, 18) + "…")
+      );
+      tbody.appendChild(tr);
+    });
+
+    const execBtn = document.getElementById("executeMoveBtn");
+    execBtn.disabled = !plan.ready;
+    execBtn.title = plan.ready ? "Execute SHA-256 verified migration" : "Resolve Dry-Run errors first";
+  }
+
+  async function executeMove() {
+    if (!state.currentPlan || !state.currentPlan.ready) return;
+    hideBanner();
+    const btn = document.getElementById("executeMoveBtn");
+    btn.disabled = true;
+    try {
+      const source = document.getElementById("moveSourceInput").value.trim();
+      const dest = document.getElementById("moveDestInput").value.trim();
+      const link_mode = state.mode === "expert" ? document.getElementById("linkModeSelect").value : "auto";
+      const note = document.getElementById("moveNoteInput").value.trim();
+      const data = await apiRequest("/api/migrate/execute", {
+        method: "POST",
+        body: { source, dest, link_mode, note },
+      });
+      const mig = data.migration;
+      invalidatePlan();
+      showBanner(
+        "ok",
+        `Verified migration completed (${mig.batch_id}): ${mig.verified_files} file(s), ${formatBytes(mig.total_bytes)}. Saved to Undo Ledger.`
+      );
+      await loadVolumes();
+      await loadLedger();
+      switchTab("ledger");
+    } catch (err) {
+      showBanner("err", err.message);
+      btn.disabled = false;
+    }
+  }
+
+  async function loadLedger() {
+    try {
+      const data = await apiRequest("/api/ledger");
+      state.ledgerBatches = data.batches || [];
+      renderLedger();
+    } catch (err) {
+      showBanner("err", err.message);
+    }
+  }
+
+  function renderLedger() {
+    const empty = document.getElementById("ledgerEmpty");
+    const wrap = document.getElementById("ledgerWrap");
+    const tbody = document.getElementById("ledgerBody");
+    clearNode(tbody);
+
+    const batches = state.ledgerBatches;
+    empty.classList.toggle("hidden", batches.length > 0);
+    wrap.classList.toggle("hidden", batches.length === 0);
+
+    batches.forEach((b) => {
+      const tr = document.createElement("tr");
+      const tdId = el("td", "mono", b.batch_id);
+      const tdTime = el("td", "mono", b.created_at);
+      const tdRoute = el("td", "path-cell mono", `${b.source_path} → ${b.dest_path}`);
+      tdRoute.title = `${b.source_path} → ${b.dest_path}`;
+      const tdFiles = el("td", "num", b.file_count);
+      const tdSize = el("td", "num", formatBytes(b.total_bytes));
+
+      const statusClass =
+        b.status === "completed" ? "green" : b.status === "undone" ? "info" : b.status === "failed" ? "red" : "amber";
+      const tdStatus = document.createElement("td");
+      tdStatus.appendChild(el("span", `badge ${statusClass}`, b.status));
+
+      const tdAct = document.createElement("td");
+      const undoBtn = el("button", "btn sm", t("undoBtn"));
+      undoBtn.type = "button";
+      undoBtn.disabled = b.status !== "completed";
+      undoBtn.title = b.status === "completed" ? "Restore original path with SHA-256 verification" : `Cannot undo (${b.status})`;
+      undoBtn.addEventListener("click", () => {
+        state.pendingUndoBatch = b;
+        document.getElementById("undoConfirmBatchId").textContent = b.batch_id;
+        document.getElementById("undoConfirmText").textContent =
+          `Restore ${b.file_count} file(s) (${formatBytes(b.total_bytes)}) from '${b.dest_path}' back to '${b.source_path}'. Every file is SHA-256 verified against the ledger before replacing the link.`;
+        document.getElementById("undoConfirmCard").classList.remove("hidden");
+      });
+      tdAct.appendChild(undoBtn);
+
+      tr.append(tdId, tdTime, tdRoute, tdFiles, tdSize, tdStatus, tdAct);
+      tbody.appendChild(tr);
+    });
+  }
+
+  async function confirmUndoExecution() {
+    if (!state.pendingUndoBatch) return;
+    hideBanner();
+    const btn = document.getElementById("confirmUndoBtn");
+    btn.disabled = true;
+    try {
+      const data = await apiRequest("/api/migrate/undo", {
+        method: "POST",
+        body: { batch_id: state.pendingUndoBatch.batch_id },
+      });
+      document.getElementById("undoConfirmCard").classList.add("hidden");
+      state.pendingUndoBatch = null;
+      showBanner(
+        "ok",
+        `1-Click Undo verified & completed: restored '${data.undo.restored_path}' (${data.undo.files_verified} files).`
+      );
+      await loadLedger();
+      await loadVolumes();
+    } catch (err) {
+      showBanner("err", err.message);
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
+  function bindEvents() {
+    document.querySelectorAll(".nav-btn").forEach((btn) => {
+      btn.addEventListener("click", () => switchTab(btn.getAttribute("data-tab")));
+    });
+
+    document.getElementById("modeSimpleBtn").addEventListener("click", () => {
+      state.mode = "simple";
+      localStorage.setItem("dingslim.mode", "simple");
+      applyMode();
+    });
+    document.getElementById("modeExpertBtn").addEventListener("click", () => {
+      state.mode = "expert";
+      localStorage.setItem("dingslim.mode", "expert");
+      applyMode();
+    });
+
+    document.getElementById("langEnBtn").addEventListener("click", () => {
+      state.lang = "en";
+      localStorage.setItem("dingslim.lang", "en");
+      applyI18n();
+    });
+    document.getElementById("langZhBtn").addEventListener("click", () => {
+      state.lang = "zh";
+      localStorage.setItem("dingslim.lang", "zh");
+      applyI18n();
+    });
+
+    document.getElementById("refreshVolumesBtn").addEventListener("click", loadVolumes);
+    document.getElementById("scanForm").addEventListener("submit", runScan);
+
+    document.querySelectorAll(".filter-pill").forEach((pill) => {
+      pill.addEventListener("click", () => {
+        state.cleanupFilter = pill.getAttribute("data-tier") || "all";
+        document.querySelectorAll(".filter-pill").forEach((p) => p.classList.toggle("active", p === pill));
+        renderCleanup();
+      });
+    });
+
+    document.getElementById("selectGreenBtn").addEventListener("click", () => {
+      if (!state.cleanupData) return;
+      state.selectedCleanupPaths = new Set(
+        (state.cleanupData.items || [])
+          .filter((i) => i.tier === "green" && !i.locked)
+          .map((i) => i.path)
+      );
+      renderCleanup();
+    });
+
+    document.getElementById("trashDryRunBtn").addEventListener("click", () => {
+      openTrashPreview(Array.from(state.selectedCleanupPaths));
+    });
+
+    document.getElementById("trashDupPreviewBtn").addEventListener("click", () => {
+      if (!state.dupData) return;
+      const dupPaths = [];
+      (state.dupData.groups || []).forEach((g) => {
+        g.files.forEach((f) => {
+          if (f.role === "duplicate" && f.can_trash) dupPaths.push(f.path);
+        });
+      });
+      openTrashPreview(dupPaths);
+    });
+
+    document.getElementById("cancelTrashBtn").addEventListener("click", () => {
+      document.getElementById("trashPreviewCard").classList.add("hidden");
+      state.pendingTrashPaths = [];
+    });
+    document.getElementById("confirmTrashBtn").addEventListener("click", confirmTrashExecution);
+
+    document.getElementById("movePlanForm").addEventListener("submit", runMovePlan);
+    document.getElementById("executeMoveBtn").addEventListener("click", executeMove);
+    document.getElementById("moveSourceInput").addEventListener("input", invalidatePlan);
+    document.getElementById("moveDestInput").addEventListener("input", invalidatePlan);
+    document.getElementById("linkModeSelect").addEventListener("change", invalidatePlan);
+
+    document.getElementById("refreshLedgerBtn").addEventListener("click", loadLedger);
+    document.getElementById("cancelUndoBtn").addEventListener("click", () => {
+      document.getElementById("undoConfirmCard").classList.add("hidden");
+      state.pendingUndoBatch = null;
+    });
+    document.getElementById("confirmUndoBtn").addEventListener("click", confirmUndoExecution);
+  }
+
+  async function init() {
+    const meta = document.querySelector('meta[name="dingslim-token"]');
+    state.csrfToken = meta ? meta.getAttribute("content") || "" : "";
+    applyMode();
+    applyI18n();
+    bindEvents();
+    await loadHealth();
+    await loadVolumes();
+    await loadLedger();
+  }
+
+  document.addEventListener("DOMContentLoaded", init);
+})();

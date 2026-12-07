@@ -1,0 +1,376 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="dingslim-token" content="">
+  <title>DingSlim — Disk Doctor &amp; Safe Mover</title>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body class="mode-simple">
+  <header class="topbar">
+    <div class="topbar-left">
+      <div class="brand-mark" aria-hidden="true">DS</div>
+      <div>
+        <div class="brand-title">
+          <span>DingSlim</span>
+          <span class="version-pill" id="versionPill">v0.1.0</span>
+        </div>
+        <div class="brand-sub" data-i18n="tagline">100% Local · Zero Telemetry · Verified Safety</div>
+      </div>
+    </div>
+
+    <div class="topbar-controls">
+      <div class="segmented" role="group" aria-label="Interface Mode">
+        <button type="button" class="seg-btn active" id="modeSimpleBtn" data-mode="simple" data-i18n="modeSimple">Simple</button>
+        <button type="button" class="seg-btn" id="modeExpertBtn" data-mode="expert" data-i18n="modeExpert">Expert</button>
+      </div>
+      <div class="segmented" role="group" aria-label="Language">
+        <button type="button" class="seg-btn active" id="langEnBtn" data-lang="en">EN</button>
+        <button type="button" class="seg-btn" id="langZhBtn" data-lang="zh">中文</button>
+      </div>
+    </div>
+  </header>
+
+  <div class="layout">
+    <nav class="sidebar" aria-label="Main Navigation">
+      <ul class="nav-list">
+        <li>
+          <button type="button" class="nav-btn active" data-tab="checkup">
+            <span class="nav-dot dot-blue" aria-hidden="true"></span>
+            <span data-i18n="navCheckup">Disk Checkup</span>
+          </button>
+        </li>
+        <li>
+          <button type="button" class="nav-btn" data-tab="cleanup">
+            <span class="nav-dot dot-green" aria-hidden="true"></span>
+            <span data-i18n="navCleanup">Cleanup Advisor</span>
+          </button>
+        </li>
+        <li>
+          <button type="button" class="nav-btn" data-tab="mover">
+            <span class="nav-dot dot-amber" aria-hidden="true"></span>
+            <span data-i18n="navMover">Safe Mover</span>
+          </button>
+        </li>
+        <li>
+          <button type="button" class="nav-btn" data-tab="ledger">
+            <span class="nav-dot dot-gray" aria-hidden="true"></span>
+            <span data-i18n="navLedger">Undo Ledger</span>
+          </button>
+        </li>
+      </ul>
+
+      <div class="safety-box">
+        <div class="safety-box-title" data-i18n="safetyTitle">Safety Iron Laws</div>
+        <ul class="safety-list">
+          <li data-i18n="lawDryRun">Dry-Run preview before disk writes</li>
+          <li data-i18n="lawTrash">OS Trash only — never rm -rf</li>
+          <li data-i18n="lawVerify">SHA-256 verify before removing source</li>
+          <li data-i18n="lawUndo">1-click Undo Ledger rollback</li>
+        </ul>
+      </div>
+    </nav>
+
+    <main class="main">
+      <div id="globalBanner" class="banner hidden" role="status" aria-live="polite"></div>
+
+      <!-- TAB 1: DISK CHECKUP -->
+      <section id="tab-checkup" class="tab-panel active">
+        <div class="panel-head">
+          <div>
+            <h1 data-i18n="checkupTitle">Disk Checkup</h1>
+            <p class="subtitle" data-i18n="checkupSubtitle">See where your storage went, inspect volume headroom, and find exact SHA-256 duplicates.</p>
+          </div>
+          <button type="button" class="btn" id="refreshVolumesBtn" data-i18n="refreshVolumes">Refresh Volumes</button>
+        </div>
+
+        <div id="volumeAdviceBanner" class="callout hidden"></div>
+        <div id="volumesGrid" class="volumes-grid"></div>
+
+        <div class="card">
+          <div class="card-head">
+            <h2 data-i18n="scanCardTitle">Scan a Folder</h2>
+            <span class="badge neutral" id="scanElapsedBadge">—</span>
+          </div>
+          <form id="scanForm" class="form-row">
+            <div class="field field-grow">
+              <label for="scanPathInput" data-i18n="scanPathLabel">Target Folder Path</label>
+              <input id="scanPathInput" type="text" placeholder="/path/to/folder or C:\Users\Name\Downloads" autocomplete="off" required>
+            </div>
+            <div class="field field-sm expert-only">
+              <label for="scanDepthInput" data-i18n="maxDepthLabel">Max Depth</label>
+              <input id="scanDepthInput" type="number" min="1" max="20" value="6">
+            </div>
+            <div class="field field-sm expert-only">
+              <label for="largeMbInput" data-i18n="largeMbLabel">Large File (MB)</label>
+              <input id="largeMbInput" type="number" min="1" max="10000" value="100">
+            </div>
+            <div class="field field-actions">
+              <button type="submit" class="btn primary" id="runScanBtn" data-i18n="runScan">Run Disk Scan</button>
+            </div>
+          </form>
+        </div>
+
+        <div class="kpi-grid">
+          <div class="card kpi-card">
+            <div class="kpi-label" data-i18n="kpiTotalSize">Scanned Size</div>
+            <div class="kpi-value" id="kpiTotalSize">—</div>
+          </div>
+          <div class="card kpi-card">
+            <div class="kpi-label" data-i18n="kpiFiles">Files / Folders</div>
+            <div class="kpi-value" id="kpiFiles">—</div>
+          </div>
+          <div class="card kpi-card">
+            <div class="kpi-label" data-i18n="kpiGreen">Safe Reclaimable (Green)</div>
+            <div class="kpi-value text-green" id="kpiGreen">—</div>
+          </div>
+          <div class="card kpi-card">
+            <div class="kpi-label" data-i18n="kpiDuplicates">Exact Duplicates</div>
+            <div class="kpi-value text-blue" id="kpiDuplicates">—</div>
+          </div>
+        </div>
+
+        <div class="two-col">
+          <div class="card">
+            <div class="card-head">
+              <h2 data-i18n="largestFolders">Largest Folders</h2>
+            </div>
+            <div id="largestFoldersEmpty" class="empty-state" data-i18n="emptyScanHint">Run a folder scan above to inspect largest folders.</div>
+            <div class="table-wrap hidden" id="largestFoldersWrap">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th data-i18n="colPath">Path</th>
+                    <th class="num" data-i18n="colFiles">Files</th>
+                    <th class="num" data-i18n="colSize">Size</th>
+                    <th data-i18n="colStatus">Status</th>
+                  </tr>
+                </thead>
+                <tbody id="largestFoldersBody"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <h2 data-i18n="largestFiles">Largest Files</h2>
+            </div>
+            <div id="largestFilesEmpty" class="empty-state" data-i18n="emptyScanHint">Run a folder scan above to inspect largest files.</div>
+            <div class="table-wrap hidden" id="largestFilesWrap">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th data-i18n="colPath">Path</th>
+                    <th class="num" data-i18n="colSize">Size</th>
+                    <th data-i18n="colStatus">Status</th>
+                  </tr>
+                </thead>
+                <tbody id="largestFilesBody"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <div>
+              <h2 data-i18n="dupSectionTitle">Two-Stage SHA-256 Exact Duplicates</h2>
+              <p class="muted-sm" id="dupFunnelSummary" data-i18n="dupFunnelHint">Size grouping → 64 KB head+tail partial hash → Full SHA-256 verification</p>
+            </div>
+            <button type="button" class="btn" id="trashDupPreviewBtn" disabled title="Scan first to find duplicates" data-i18n="previewTrashDups">Dry-Run Trash Duplicates</button>
+          </div>
+          <div id="dupEmpty" class="empty-state" data-i18n="emptyDupHint">No exact duplicates loaded yet. Run a scan to check.</div>
+          <div id="dupGroupsList" class="dup-groups hidden"></div>
+        </div>
+      </section>
+
+      <!-- TAB 2: TRAFFIC-LIGHT CLEANUP ADVISOR -->
+      <section id="tab-cleanup" class="tab-panel">
+        <div class="panel-head">
+          <div>
+            <h1 data-i18n="cleanupTitle">Traffic-Light Cleanup Advisor</h1>
+            <p class="subtitle" data-i18n="cleanupSubtitle">Plain-language suggestions with zero scareware. Red items are locked and never auto-selected.</p>
+          </div>
+          <div class="btn-group">
+            <button type="button" class="btn" id="selectGreenBtn" disabled title="Run a scan first" data-i18n="selectGreen">Select Green Only</button>
+            <button type="button" class="btn primary" id="trashDryRunBtn" disabled title="Select at least one non-locked item" data-i18n="previewTrash">Dry-Run OS Trash</button>
+          </div>
+        </div>
+
+        <div class="filter-bar">
+          <button type="button" class="filter-pill active" data-tier="all" id="filterAllBtn">All (0)</button>
+          <button type="button" class="filter-pill pill-green" data-tier="green" id="filterGreenBtn">Green · Safe (0)</button>
+          <button type="button" class="filter-pill pill-amber" data-tier="amber" id="filterAmberBtn">Amber · Review (0)</button>
+          <button type="button" class="filter-pill pill-red" data-tier="red" id="filterRedBtn">Red · Locked (0)</button>
+        </div>
+
+        <div id="trashPreviewCard" class="card preview-card hidden">
+          <div class="card-head">
+            <h2 data-i18n="trashPreviewTitle">OS Trash Dry-Run Preview</h2>
+            <span class="badge warn" id="trashPreviewMeta">—</span>
+          </div>
+          <p class="muted-sm" data-i18n="trashPreviewNotice">Items will be moved to your OS Trash / Recycle Bin (never rm -rf). Verify exact paths and SHA-256 hashes before confirming.</p>
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th data-i18n="colPath">Path</th>
+                  <th class="num" data-i18n="colSize">Size</th>
+                  <th class="expert-only">SHA-256</th>
+                </tr>
+              </thead>
+              <tbody id="trashPreviewBody"></tbody>
+            </table>
+          </div>
+          <div class="preview-actions">
+            <button type="button" class="btn" id="cancelTrashBtn" data-i18n="cancel">Cancel</button>
+            <button type="button" class="btn danger" id="confirmTrashBtn" data-i18n="confirmTrash">Confirm Move to OS Trash</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <div id="cleanupEmpty" class="empty-state" data-i18n="emptyCleanupHint">Run a Disk Checkup scan first to generate Green, Amber, and Red suggestions.</div>
+          <div class="table-wrap hidden" id="cleanupWrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th class="col-check"></th>
+                  <th data-i18n="colTier">Tier</th>
+                  <th data-i18n="colPath">Path</th>
+                  <th class="num" data-i18n="colSize">Size</th>
+                  <th data-i18n="colReason">Reason &amp; Guidance</th>
+                  <th class="expert-only">SHA-256</th>
+                </tr>
+              </thead>
+              <tbody id="cleanupBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 3: SAFE C-TO-D / EXTERNAL VOLUME MOVER -->
+      <section id="tab-mover" class="tab-panel">
+        <div class="panel-head">
+          <div>
+            <h1 data-i18n="moverTitle">Safe C-to-D &amp; External Volume Mover</h1>
+            <p class="subtitle" data-i18n="moverSubtitle">Copy → Per-file SHA-256 Verify → Atomic Rename → Optional Junction/Symlink → SQLite Undo Ledger.</p>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <h2 data-i18n="presetsTitle">Smart Folder Presets</h2>
+            <span class="muted-sm" data-i18n="presetsHint">Click a detected folder to fill Source</span>
+          </div>
+          <div id="presetsWrap" class="presets-wrap"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <h2 data-i18n="moverFormTitle">Step 1 · Dry-Run Migration Plan (Read-Only)</h2>
+          </div>
+          <form id="movePlanForm" class="stack-form">
+            <div class="two-col">
+              <div class="field">
+                <label for="moveSourceInput" data-i18n="sourceLabel">Source Folder or File</label>
+                <input id="moveSourceInput" type="text" placeholder="/path/to/source or C:\Users\Name\Downloads" autocomplete="off" required>
+              </div>
+              <div class="field">
+                <label for="moveDestInput" data-i18n="destLabel">Destination Volume / Parent Folder</label>
+                <input id="moveDestInput" type="text" placeholder="/Volumes/ExternalSSD/Moved or D:\Moved" autocomplete="off" required>
+              </div>
+            </div>
+            <div class="two-col expert-only">
+              <div class="field">
+                <label for="linkModeSelect" data-i18n="linkModeLabel">Link Strategy After Verified Move</label>
+                <select id="linkModeSelect">
+                  <option value="auto">Auto (NTFS Junction on Windows / Symlink on macOS)</option>
+                  <option value="symlink">POSIX Symlink (Keep apps seeing original path)</option>
+                  <option value="junction">Windows NTFS Junction (Directories)</option>
+                  <option value="none">Clean Move Only (No link)</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="moveNoteInput" data-i18n="noteLabel">Ledger Note (Optional)</label>
+                <input id="moveNoteInput" type="text" placeholder="e.g. Free space on internal SSD">
+              </div>
+            </div>
+            <div class="btn-group">
+              <button type="submit" class="btn primary" id="planMoveBtn" data-i18n="btnPlanMove">Run Dry-Run Plan</button>
+              <button type="button" class="btn success-btn" id="executeMoveBtn" disabled title="Run a ready Dry-Run Plan first" data-i18n="btnExecuteMove">Step 2 · Execute Verified Move</button>
+            </div>
+          </form>
+        </div>
+
+        <div id="movePlanCard" class="card hidden">
+          <div class="card-head">
+            <h2 data-i18n="planSummaryTitle">Dry-Run Verification Preview</h2>
+            <span class="badge" id="planReadyBadge">—</span>
+          </div>
+          <div id="planErrorsBox" class="callout callout-red hidden"></div>
+          <div id="planWarningsBox" class="callout callout-amber hidden"></div>
+          <div class="kv-grid" id="planKvGrid"></div>
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th data-i18n="colFile">File</th>
+                  <th class="num" data-i18n="colSize">Size</th>
+                  <th class="expert-only">Source SHA-256</th>
+                </tr>
+              </thead>
+              <tbody id="planFilesBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 4: 1-CLICK UNDO LEDGER -->
+      <section id="tab-ledger" class="tab-panel">
+        <div class="panel-head">
+          <div>
+            <h1 data-i18n="ledgerTitle">1-Click Undo Ledger</h1>
+            <p class="subtitle" data-i18n="ledgerSubtitle">Every verified migration is recorded in a local SQLite ledger. Restore original paths byte-for-byte with SHA-256 verification.</p>
+          </div>
+          <button type="button" class="btn" id="refreshLedgerBtn" data-i18n="refreshLedger">Refresh Ledger</button>
+        </div>
+
+        <div id="undoConfirmCard" class="card preview-card hidden">
+          <div class="card-head">
+            <h2 data-i18n="undoConfirmTitle">Confirm Verified 1-Click Undo</h2>
+            <span class="badge info" id="undoConfirmBatchId">—</span>
+          </div>
+          <p class="muted-sm" id="undoConfirmText"></p>
+          <div class="preview-actions">
+            <button type="button" class="btn" id="cancelUndoBtn" data-i18n="cancel">Cancel</button>
+            <button type="button" class="btn primary" id="confirmUndoBtn" data-i18n="confirmUndo">Restore Original Path (SHA-256 Verified)</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <div id="ledgerEmpty" class="empty-state" data-i18n="emptyLedgerHint">No migrations recorded yet. Completed Safe Mover batches appear here for 1-click Undo.</div>
+          <div class="table-wrap hidden" id="ledgerWrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th data-i18n="colBatch">Batch ID</th>
+                  <th data-i18n="colTime">Timestamp</th>
+                  <th data-i18n="colRoute">Source → Destination</th>
+                  <th class="num" data-i18n="colFiles">Files</th>
+                  <th class="num" data-i18n="colSize">Size</th>
+                  <th data-i18n="colStatus">Status</th>
+                  <th data-i18n="colAction">Action</th>
+                </tr>
+              </thead>
+              <tbody id="ledgerBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <script src="/app.js"></script>
+</body>
+</html>

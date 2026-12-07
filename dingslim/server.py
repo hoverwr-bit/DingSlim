@@ -1,0 +1,347 @@
+"""Strictly local 127.0.0.1 HTTP server with CSRF token (X-DingSlim-Token) and strict CSP."""
+
+from __future__ import annotations
+
+import hmac
+import json
+import os
+import platform
+import secrets
+from http import HTTPStatus
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from typing import Any
+from urllib.parse import urlparse
+
+from . import __version__
+from .migrator import MigrationError, UndoLedger, VerificationError, execute_migration, plan_migration, undo_migration
+from .safety import SafetyError, move_to_trash
+from .scanner import advise_volumes, analyze_cleanup, find_duplicates, scan_directory
+
+STRICT_CSP = (
+    "default-src 'self'; "
+    "script-src 'self'; "
+    "style-src 'self'; "
+    "img-src 'self' data:; "
+    "object-src 'none'; "
+    "base-uri 'none'; "
+    "frame-ancestors 'none'; "
+    "form-action 'self'"
+)
+
+_MAX_BODY_BYTES = 2 * 1024 * 1024  # 2 MiB JSON limit
+
+
+def _resolve_web_dir(web_dir: str | os.PathLike[str] | None = None) -> Path:
+    if web_dir is not None:
+        return Path(web_dir).resolve()
+    repo_web = Path(__file__).resolve().parent.parent / "web"
+    if repo_web.is_dir():
+        return repo_web
+    pkg_web = Path(__file__).resolve().parent / "web"
+    if pkg_web.is_dir():
+        return pkg_web
+    raise FileNotFoundError("Unable to locate DingSlim web assets directory.")
+
+
+class DingSlimHTTPServer(ThreadingHTTPServer):
+    """Loopback-only threaded HTTP server holding CSRF token, ledger, and web root."""
+
+    allow_reuse_address = True
+    daemon_threads = True
+
+    def __init__(
+        self,
+        server_address: tuple[str, int],
+        handler_cls: type[BaseHTTPRequestHandler],
+        *,
+        csrf_token: str,
+        ledger: UndoLedger,
+        web_dir: Path,
+        trash_dir: Path | None = None,
+    ) -> None:
+        host = server_address[0]
+        if host not in ("127.0.0.1", "localhost", "::1"):
+            raise ValueError(f"DingSlim server is strictly local loopback only; refused host '{host}'.")
+        super().__init__(server_address, handler_cls)
+        self.csrf_token = csrf_token
+        self.ledger = ledger
+        self.web_dir = web_dir
+        self.trash_dir = trash_dir
+
+
+class DingSlimRequestHandler(BaseHTTPRequestHandler):
+    server: DingSlimHTTPServer
+
+    def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
+        # Quiet by default unless DINGSLIM_HTTP_LOG=1
+        if os.environ.get("DINGSLIM_HTTP_LOG") == "1":
+            super().log_message(format, *args)
+
+    def _send_security_headers(self) -> None:
+        self.send_header("Content-Security-Policy", STRICT_CSP)
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("X-Frame-Options", "DENY")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("Cache-Control", "no-store")
+
+    def _send_bytes(self, status: int, body: bytes, content_type: str) -> None:
+        self.send_response(status)
+        self._send_security_headers()
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _send_json(self, status: int, payload: dict[str, Any]) -> None:
+        body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        self._send_bytes(status, body, "application/json; charset=utf-8")
+
+    def _check_origin_and_csrf(self) -> bool:
+        origin = self.headers.get("Origin", "").strip()
+        if origin:
+            port = self.server.server_address[1]
+            allowed = {f"http://127.0.0.1:{port}", f"http://localhost:{port}"}
+            if origin not in allowed:
+                self._send_json(HTTPStatus.FORBIDDEN, {"ok": False, "error": "Forbidden Origin header."})
+                return False
+
+        token = self.headers.get("X-DingSlim-Token", "").strip()
+        if not token or not hmac.compare_digest(token, self.server.csrf_token):
+            self._send_json(
+                HTTPStatus.FORBIDDEN,
+                {"ok": False, "error": "Missing or invalid X-DingSlim-Token CSRF header."},
+            )
+            return False
+        return True
+
+    def _read_json_body(self) -> dict[str, Any]:
+        raw_len = self.headers.get("Content-Length", "0").strip()
+        try:
+            length = int(raw_len)
+        except ValueError as exc:
+            raise ValueError("Invalid Content-Length header.") from exc
+        if length < 0 or length > _MAX_BODY_BYTES:
+            raise ValueError("Request body exceeds maximum allowed size.")
+        if length == 0:
+            return {}
+        raw = self.rfile.read(length)
+        data = json.loads(raw.decode("utf-8"))
+        if not isinstance(data, dict):
+            raise ValueError("JSON body must be an object.")
+        return data
+
+    def _serve_static(self, rel_name: str, content_type: str, *, inject_token: bool = False) -> None:
+        fpath = (self.server.web_dir / rel_name).resolve()
+        if not str(fpath).startswith(str(self.server.web_dir.resolve())) or not fpath.is_file():
+            self._send_json(HTTPStatus.NOT_FOUND, {"ok": False, "error": "Asset not found."})
+            return
+        raw = fpath.read_bytes()
+        if inject_token:
+            text = raw.decode("utf-8")
+            placeholder = '<meta name="dingslim-token" content="">'
+            injected = f'<meta name="dingslim-token" content="{self.server.csrf_token}">'
+            text = text.replace(placeholder, injected, 1)
+            raw = text.encode("utf-8")
+        self._send_bytes(HTTPStatus.OK, raw, content_type)
+
+    def do_GET(self) -> None:  # noqa: N802
+        path = urlparse(self.path).path
+
+        if path in ("/", "/index.html"):
+            self._serve_static("index.html", "text/html; charset=utf-8", inject_token=True)
+            return
+        if path == "/styles.css":
+            self._serve_static("styles.css", "text/css; charset=utf-8")
+            return
+        if path == "/app.js":
+            self._serve_static("app.js", "application/javascript; charset=utf-8")
+            return
+        if path == "/api/health":
+            self._send_json(
+                HTTPStatus.OK,
+                {
+                    "ok": True,
+                    "app": "DingSlim",
+                    "version": __version__,
+                    "platform": platform.system(),
+                    "home": os.fspath(Path.home()),
+                },
+            )
+            return
+
+        if path.startswith("/api/"):
+            if not self._check_origin_and_csrf():
+                return
+            try:
+                if path == "/api/volumes":
+                    self._send_json(HTTPStatus.OK, {"ok": True, **advise_volumes()})
+                    return
+                if path == "/api/ledger":
+                    batches = self.server.ledger.list_batches(limit=100)
+                    self._send_json(HTTPStatus.OK, {"ok": True, "batches": batches})
+                    return
+                self._send_json(HTTPStatus.NOT_FOUND, {"ok": False, "error": f"Unknown endpoint: {path}"})
+                return
+            except Exception as exc:
+                self._send_json(HTTPStatus.INTERNAL_SERVER_ERROR, {"ok": False, "error": str(exc)})
+                return
+
+        self._send_json(HTTPStatus.NOT_FOUND, {"ok": False, "error": "Not found."})
+
+    def do_POST(self) -> None:  # noqa: N802
+        path = urlparse(self.path).path
+        if not path.startswith("/api/"):
+            self._send_json(HTTPStatus.NOT_FOUND, {"ok": False, "error": "Not found."})
+            return
+
+        if not self._check_origin_and_csrf():
+            return
+
+        try:
+            body = self._read_json_body()
+        except (ValueError, json.JSONDecodeError) as exc:
+            self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": str(exc)})
+            return
+
+        try:
+            if path == "/api/scan":
+                target = str(body.get("path") or Path.home())
+                max_depth = int(body.get("max_depth", 6))
+                max_entries = int(body.get("max_entries", 30000))
+                large_file_mb = int(body.get("large_file_mb", 100))
+                scan_res = scan_directory(
+                    target,
+                    max_depth=max(1, min(max_depth, 20)),
+                    max_entries=max(100, min(max_entries, 200000)),
+                    large_file_mb=max(1, large_file_mb),
+                )
+                dup_res = find_duplicates(
+                    target,
+                    min_size_bytes=max(1, int(body.get("min_dup_bytes", 1024))),
+                    max_depth=max(1, min(max_depth, 20)),
+                    max_entries=max(100, min(max_entries, 200000)),
+                )
+                cleanup_res = analyze_cleanup(
+                    target,
+                    duplicate_result=dup_res,
+                    max_depth=max(1, min(max_depth, 20)),
+                    max_entries=max(100, min(max_entries, 200000)),
+                )
+                self._send_json(
+                    HTTPStatus.OK,
+                    {"ok": True, "scan": scan_res, "duplicates": dup_res, "cleanup": cleanup_res},
+                )
+                return
+
+            if path == "/api/duplicates":
+                target = str(body.get("path") or Path.home())
+                min_bytes = max(1, int(body.get("min_size_bytes", 1024)))
+                max_depth = max(1, min(int(body.get("max_depth", 10)), 20))
+                dup_res = find_duplicates(target, min_size_bytes=min_bytes, max_depth=max_depth)
+                self._send_json(HTTPStatus.OK, {"ok": True, "duplicates": dup_res})
+                return
+
+            if path == "/api/trash":
+                raw_paths = body.get("paths")
+                if not isinstance(raw_paths, list) or not raw_paths:
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": "Provide a non-empty 'paths' list."})
+                    return
+                dry_run = bool(body.get("dry_run", True))
+                results = []
+                blocked = []
+                for p in raw_paths:
+                    try:
+                        res = move_to_trash(str(p), dry_run=dry_run, trash_dir=self.server.trash_dir)
+                        results.append(res)
+                    except (SafetyError, FileNotFoundError, OSError) as item_exc:
+                        blocked.append({"path": str(p), "error": str(item_exc)})
+                self._send_json(
+                    HTTPStatus.OK,
+                    {
+                        "ok": len(blocked) == 0,
+                        "dry_run": dry_run,
+                        "results": results,
+                        "blocked": blocked,
+                        "total_bytes": sum(int(r.get("size_bytes", 0)) for r in results),
+                    },
+                )
+                return
+
+            if path == "/api/migrate/plan":
+                source = str(body.get("source", "")).strip()
+                dest = str(body.get("dest", "")).strip()
+                link_mode = str(body.get("link_mode", "auto")).strip()
+                if not source or not dest:
+                    self._send_json(
+                        HTTPStatus.BAD_REQUEST,
+                        {"ok": False, "error": "Both 'source' and 'dest' paths are required."},
+                    )
+                    return
+                plan = plan_migration(source, dest, link_mode=link_mode)
+                self._send_json(HTTPStatus.OK, {"ok": True, "plan": plan})
+                return
+
+            if path == "/api/migrate/execute":
+                source = str(body.get("source", "")).strip()
+                dest = str(body.get("dest", "")).strip()
+                link_mode = str(body.get("link_mode", "auto")).strip()
+                note = str(body.get("note", "")).strip()
+                if not source or not dest:
+                    self._send_json(
+                        HTTPStatus.BAD_REQUEST,
+                        {"ok": False, "error": "Both 'source' and 'dest' paths are required."},
+                    )
+                    return
+                result = execute_migration(
+                    source,
+                    dest,
+                    ledger=self.server.ledger,
+                    link_mode=link_mode,
+                    note=note,
+                )
+                self._send_json(HTTPStatus.OK, {"ok": True, "migration": result})
+                return
+
+            if path == "/api/migrate/undo":
+                batch_id = str(body.get("batch_id", "")).strip()
+                if not batch_id:
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": "'batch_id' is required."})
+                    return
+                result = undo_migration(batch_id, ledger=self.server.ledger)
+                self._send_json(HTTPStatus.OK, {"ok": True, "undo": result})
+                return
+
+            self._send_json(HTTPStatus.NOT_FOUND, {"ok": False, "error": f"Unknown endpoint: {path}"})
+        except SafetyError as exc:
+            self._send_json(HTTPStatus.FORBIDDEN, {"ok": False, "error": str(exc)})
+        except (VerificationError, MigrationError) as exc:
+            self._send_json(HTTPStatus.CONFLICT, {"ok": False, "error": str(exc)})
+        except (FileNotFoundError, NotADirectoryError, ValueError) as exc:
+            self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": str(exc)})
+        except Exception as exc:
+            self._send_json(HTTPStatus.INTERNAL_SERVER_ERROR, {"ok": False, "error": str(exc)})
+
+
+def create_server(
+    *,
+    host: str = "127.0.0.1",
+    port: int = 8765,
+    ledger_path: str | os.PathLike[str] | None = None,
+    token: str | None = None,
+    web_dir: str | os.PathLike[str] | None = None,
+    trash_dir: str | os.PathLike[str] | None = None,
+) -> DingSlimHTTPServer:
+    """Create a strictly local loopback DingSlim HTTP server."""
+    csrf_token = token or secrets.token_urlsafe(32)
+    ledger = UndoLedger(ledger_path)
+    resolved_web = _resolve_web_dir(web_dir)
+    resolved_trash = Path(trash_dir) if trash_dir is not None else None
+    return DingSlimHTTPServer(
+        (host, port),
+        DingSlimRequestHandler,
+        csrf_token=csrf_token,
+        ledger=ledger,
+        web_dir=resolved_web,
+        trash_dir=resolved_trash,
+    )
