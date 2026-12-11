@@ -1,4 +1,4 @@
-"""DingSlim — Cross-platform Disk Doctor, Duplicate Finder & Safe C-to-D Mover."""
+"""DingSlim — Open-Source AI Disk Guardian, Storage Tiering Advisor, Unified Agent Policy Sync & Read-Only MCP."""
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"
 __all__ = ["__version__"]

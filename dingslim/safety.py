@@ -120,6 +120,7 @@ _PROTECTED_FILE_NAMES: frozenset[str] = frozenset(
         "known_hosts",
         "authorized_keys",
         "credentials",
+        "secrets.json",
         "keychain-db",
         "login.keychain-db",
         "ntuser.dat",
@@ -149,6 +150,54 @@ _PROTECTED_FILE_SUFFIXES: tuple[str, ...] = (
 )
 
 _WIN_DRIVE_RE = re.compile(r"^(?:\\\\\?\\)?([a-zA-Z]):([\\/].*)?$")
+
+# macOS APFS dataless placeholder flag (verified from macOS SDK <sys/stat.h>: #define SF_DATALESS 0x40000000)
+SF_DATALESS: int = getattr(stat, "SF_DATALESS", 0x40000000)
+
+# Windows Cloud Files / OneDrive Files On-Demand attributes
+_WIN_FILE_ATTR_OFFLINE: int = getattr(stat, "FILE_ATTRIBUTE_OFFLINE", 0x00001000)
+_WIN_FILE_ATTR_REPARSE_POINT: int = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x00000400)
+_WIN_FILE_ATTR_RECALL_ON_OPEN: int = getattr(stat, "FILE_ATTRIBUTE_RECALL_ON_OPEN", 0x00040000)
+_WIN_FILE_ATTR_RECALL_ON_DATA_ACCESS: int = getattr(stat, "FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS", 0x00400000)
+_WIN_CLOUD_ATTR_MASK: int = (
+    _WIN_FILE_ATTR_OFFLINE | _WIN_FILE_ATTR_RECALL_ON_OPEN | _WIN_FILE_ATTR_RECALL_ON_DATA_ACCESS
+)
+# Common Windows Cloud Files reparse tags (IO_REPARSE_TAG_CLOUD* / IO_REPARSE_TAG_ONEDRIVE)
+_WIN_CLOUD_REPARSE_TAGS: frozenset[int] = frozenset(
+    {
+        0x9000001A,
+        0x9000101A,
+        0x9000201A,
+        0x9000301A,
+        0x9000401A,
+        0x9000501A,
+        0x9000601A,
+        0x9000701A,
+        0x9000801A,
+        0x9000901A,
+        0x9000A01A,
+        0x9000B01A,
+        0x9000C01A,
+        0x9000D01A,
+        0x9000E01A,
+        0x9000F01A,
+        0x80000021,
+    }
+)
+
+# Path fragments indicating well-known cloud sync providers across macOS & Windows
+_CLOUD_PATH_SIGNATURES: tuple[tuple[str, str], ...] = (
+    ("/library/cloudstorage/googledrive", "google_drive"),
+    ("/google drive", "google_drive"),
+    ("/my drive", "google_drive"),
+    ("/library/mobile documents/com~apple~clouddocs", "icloud_drive"),
+    ("/library/mobile documents/", "icloud_drive"),
+    ("/icloud drive", "icloud_drive"),
+    ("/library/cloudstorage/onedrive", "onedrive"),
+    ("/onedrive", "onedrive"),
+    ("/library/cloudstorage/dropbox", "dropbox"),
+    ("/dropbox", "dropbox"),
+)
 
 
 def _normalize_raw_path(raw: str | os.PathLike[str]) -> str:
@@ -222,9 +271,239 @@ def is_reparse_or_symlink(path: str | os.PathLike[str]) -> bool:
         st = os.lstat(path)
         attrs = getattr(st, "st_file_attributes", 0)
         reparse_flag = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400)
-        return bool(attrs & reparse_flag)
+        if not (attrs & reparse_flag):
+            return False
+        # Windows Cloud Files placeholders also set FILE_ATTRIBUTE_REPARSE_POINT;
+        # distinguish cloud placeholders from junctions/symlinks when reparse tag is known.
+        tag = getattr(st, "st_reparse_tag", 0)
+        if tag in _WIN_CLOUD_REPARSE_TAGS:
+            return False
+        return True
     except OSError:
         return False
+
+
+def detect_cloud_roots(
+    extra_paths: list[str] | tuple[str, ...] | None = None,
+    *,
+    home: str | os.PathLike[str] | None = None,
+) -> list[dict[str, str]]:
+    """Discover existing local cloud-sync root directories (Google Drive, iCloud, OneDrive, Dropbox)."""
+    base_home = Path(home).expanduser() if home is not None else Path.home()
+    found: list[dict[str, str]] = []
+    seen: set[str] = set()
+
+    def _add(provider: str, candidate: Path) -> None:
+        try:
+            if not candidate.exists() or not candidate.is_dir():
+                return
+            key = os.path.abspath(os.fspath(candidate))
+        except OSError:
+            return
+        if key in seen:
+            return
+        seen.add(key)
+        found.append({"provider": provider, "path": key})
+
+    # macOS File Provider CloudStorage roots
+    cloud_storage = base_home / "Library" / "CloudStorage"
+    if cloud_storage.is_dir():
+        try:
+            for entry in sorted(cloud_storage.iterdir()):
+                if not entry.is_dir():
+                    continue
+                low = entry.name.lower()
+                if low.startswith("googledrive"):
+                    _add("google_drive", entry)
+                elif low.startswith("onedrive"):
+                    _add("onedrive", entry)
+                elif low.startswith("dropbox"):
+                    _add("dropbox", entry)
+        except OSError:
+            pass
+
+    # Standard cross-platform locations
+    _add("icloud_drive", base_home / "Library" / "Mobile Documents" / "com~apple~CloudDocs")
+    _add("google_drive", base_home / "Google Drive")
+    _add("onedrive", base_home / "OneDrive")
+    _add("dropbox", base_home / "Dropbox")
+
+    # Windows-specific Google Drive / OneDrive env roots
+    if sys.platform == "win32":
+        for env_key in ("OneDrive", "OneDriveConsumer", "OneDriveCommercial"):
+            val = os.environ.get(env_key, "").strip()
+            if val:
+                _add("onedrive", Path(val))
+        for drive_letter in ("G", "H", "I"):
+            gd = Path(f"{drive_letter}:\\My Drive")
+            if gd.is_dir():
+                _add("google_drive", gd)
+
+    for raw in extra_paths or ():
+        s = str(raw).strip()
+        if not s:
+            continue
+        expanded = os.path.expanduser(s)
+        if "*" in expanded:
+            parent = Path(expanded).parent
+            pattern = Path(expanded).name
+            if parent.is_dir():
+                try:
+                    for match in sorted(parent.glob(pattern)):
+                        if match.is_dir():
+                            hit, prov = is_in_cloud_sync_path(match)
+                            _add(prov or "cloud_sync", match)
+                except OSError:
+                    pass
+        else:
+            p = Path(expanded)
+            hit, prov = is_in_cloud_sync_path(p)
+            _add(prov or "cloud_sync", p)
+
+    return found
+
+
+def is_in_cloud_sync_path(
+    path: str | os.PathLike[str],
+    cloud_roots: list[str] | tuple[str, ...] | list[dict[str, str]] | None = None,
+) -> tuple[bool, str]:
+    """Return (True, provider) if path resides inside a known cloud-synced directory."""
+    raw = _normalize_raw_path(path)
+    if not raw:
+        return False, ""
+    expanded = os.path.expanduser(raw)
+    norm_low = "/" + expanded.replace("\\", "/").lstrip("/").lower()
+
+    # Check explicit/detected cloud roots first
+    if cloud_roots:
+        for item in cloud_roots:
+            if isinstance(item, dict):
+                root_raw = str(item.get("path", "")).strip()
+                prov = str(item.get("provider", "cloud_sync"))
+            else:
+                root_raw = str(item).strip()
+                prov = "cloud_sync"
+            if not root_raw or "*" in root_raw:
+                continue
+            r_exp = os.path.expanduser(root_raw)
+            r_low = "/" + r_exp.replace("\\", "/").lstrip("/").rstrip("/").lower()
+            if norm_low == r_low or norm_low.startswith(r_low + "/"):
+                return True, prov
+
+    for sig, provider in _CLOUD_PATH_SIGNATURES:
+        if sig in norm_low:
+            # Match segment boundary so e.g. /onedrive_notes does not falsely match /onedrive
+            idx = norm_low.find(sig)
+            end = idx + len(sig)
+            if sig.endswith("/") or end == len(norm_low) or norm_low[end] in ("/", "-", " ", "_"):
+                return True, provider
+
+    return False, ""
+
+
+def is_cloud_placeholder(
+    path: str | os.PathLike[str],
+    st: Any | None = None,
+    *,
+    in_cloud_root: bool | None = None,
+) -> bool:
+    """Detect cloud-only (dehydrated/dataless) placeholder files WITHOUT opening or hydrating them.
+
+    - macOS APFS File Provider: checks SF_DATALESS (0x40000000) and zero-block regular files inside cloud roots.
+    - Windows Cloud Files API: checks FILE_ATTRIBUTE_OFFLINE / RECALL_ON_OPEN / RECALL_ON_DATA_ACCESS / cloud reparse tags.
+    """
+    try:
+        stat_res = st if st is not None else os.lstat(path)
+    except OSError:
+        return False
+
+    # 1. Windows Cloud Files API attributes (works cross-platform with synthetic stat_result in unit tests)
+    attrs = getattr(stat_res, "st_file_attributes", 0)
+    if attrs:
+        if attrs & _WIN_CLOUD_ATTR_MASK:
+            return True
+        if attrs & _WIN_FILE_ATTR_REPARSE_POINT:
+            tag = getattr(stat_res, "st_reparse_tag", 0)
+            if tag in _WIN_CLOUD_REPARSE_TAGS:
+                return True
+
+    # 2. macOS APFS SF_DATALESS flag
+    flags = getattr(stat_res, "st_flags", 0)
+    if flags and (flags & SF_DATALESS):
+        return True
+
+    # 3. Secondary metadata-only heuristic: regular non-empty file with 0 allocated blocks in a cloud root
+    mode = getattr(stat_res, "st_mode", 0)
+    size = getattr(stat_res, "st_size", 0)
+    blocks = getattr(stat_res, "st_blocks", None)
+    if stat.S_ISREG(mode) and size > 0 and blocks == 0:
+        if in_cloud_root is None:
+            in_cloud_root, _ = is_in_cloud_sync_path(path)
+        if in_cloud_root:
+            return True
+
+    return False
+
+
+def classify_storage_tier(
+    path: str | os.PathLike[str],
+    *,
+    cloud_roots: list[str] | tuple[str, ...] | list[dict[str, str]] | None = None,
+    external_roots: list[str] | tuple[str, ...] | None = None,
+    remote_roots: list[str] | tuple[str, ...] | None = None,
+) -> str:
+    """Classify a path into one of the 4 storage tiers:
+    'cloud_sync' | 'remote_compute' | 'external_bulk' | 'local_ssd' | 'unknown'.
+    """
+    raw = _normalize_raw_path(path)
+    if not raw:
+        return "unknown"
+    expanded = os.path.expanduser(raw)
+    norm = expanded.replace("\\", "/")
+    norm_low = norm.lower()
+
+    # 1. Cloud sync takes precedence (even though physically stored under ~/Library/CloudStorage)
+    in_cloud, _ = is_in_cloud_sync_path(expanded, cloud_roots=cloud_roots)
+    if in_cloud:
+        return "cloud_sync"
+
+    # 2. Remote / NAS / SMB / SSH paths
+    if norm_low.startswith("//") or raw.startswith("\\\\") or norm_low.startswith("ssh://") or norm_low.startswith("smb://"):
+        return "remote_compute"
+    for rroot in remote_roots or ():
+        r_norm = os.path.expanduser(str(rroot)).replace("\\", "/").rstrip("/").lower()
+        if r_norm and not r_norm.endswith("*") and (norm_low == r_norm or norm_low.startswith(r_norm + "/")):
+            return "remote_compute"
+    if "/volumes/smb" in norm_low or "/mnt/nas" in norm_low:
+        return "remote_compute"
+
+    # 3. External SSD / secondary drive
+    for eroot in external_roots or ():
+        e_norm = os.path.expanduser(str(eroot)).replace("\\", "/").rstrip("/").lower()
+        if not e_norm or "*" in e_norm:
+            continue
+        if norm_low == e_norm or norm_low.startswith(e_norm + "/"):
+            return "external_bulk"
+
+    if norm_low.startswith("/volumes/"):
+        parts = [p for p in norm.split("/") if p]
+        if len(parts) >= 2:
+            vol_name = parts[1].lower()
+            if vol_name not in ("macintosh hd", "system", "data"):
+                return "external_bulk"
+    if norm_low.startswith("/media/") or norm_low.startswith("/mnt/"):
+        return "external_bulk"
+
+    m = _WIN_DRIVE_RE.match(raw)
+    if m:
+        drive = m.group(1).upper()
+        sys_drive = os.environ.get("SystemDrive", "C:").rstrip(":").upper()
+        return "local_ssd" if drive == sys_drive else "external_bulk"
+
+    # 4. Default POSIX local path
+    if norm.startswith("/"):
+        return "local_ssd"
+    return "unknown"
 
 
 def is_protected_path(path: str | os.PathLike[str], *, check_git_root: bool = True) -> tuple[bool, str]:

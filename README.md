@@ -1,55 +1,110 @@
+<!-- mcp-name: io.github.hoverwr-bit/dingslim -->
+
 # DingSlim
 
-**Cross-Platform Disk Doctor, Two-Stage SHA-256 Duplicate Finder, Traffic-Light Cleanup Advisor, and Safe C-to-D / External Volume Mover with 1-Click Undo Ledger.**
+**Open-Source AI Disk Guardian, Storage Tiering Advisor, 4-in-1 Multi-Agent Policy Sync, Read-Only MCP Guardrail, and SHA-256 Safe Mover with 1-Click Undo Ledger.**
 
-Part of the [DingKit](https://dingkit.dev) local-first toolkit — **100% pure Python 3.9+ standard library**, zero third-party dependencies, zero Electron, zero telemetry.
+100% **MIT Open Source** · **Zero feature locks** · **Pure Python 3.9+ stdlib (zero third-party dependencies)** · **Zero Electron** · **Zero telemetry**.  
+Part of the [DingKit](https://dingkit.dev) local-first toolkit alongside `DingCode` and `DingWatch`.
 
 ---
 
-## Safety Iron Laws
+## Why DingSlim v0.2?
 
-1. **Dry-Run Preview Always**: Every cleanup or migration prints/displays exact source, destination, byte size, and SHA-256 hash before modifying disk.
-2. **Zero `rm -rf`**: Deletions move items to the OS Trash / Recycle Bin (`SHFileOperationW` on Windows, Trash on macOS, FreeDesktop Trash on Linux).
-3. **Verify-Before-Remove Migration**: Safe Mover always executes:
-   `Copy to Staging -> Per-File SHA-256 Verify -> Atomic Rename -> Optional NTFS Junction / POSIX Symlink -> SQLite Undo Ledger`.
-   If verification fails (or copy is interrupted/corrupted), the source stays **100% untouched** and staging is cleaned up.
-4. **1-Click Verified Undo Ledger**: Every completed batch is persisted in a local SQLite ledger (`migration_batches` + `migration_files`). Rolling back verifies every file's SHA-256 and refuses to overwrite any occupied original path.
-5. **Protected Path Denylist & Symlink Guards**: Hard-blocks `C:\Windows`, `Program Files`, `/System`, `/usr`, `/Library`, `.ssh`, `.gnupg`, `.aws`, `.env`, Keychains, active `.git` roots, DB locks, and symlink targets.
+Modern AI coding workflows break local storage in 4 predictable ways:
+1. **Silent AI Disk Exhaustion**: Ollama / HuggingFace / LM Studio weights, Docker/Colima/OrbStack VMs, stale `.venv` / `node_modules` / `DerivedData`, and agent-generated `.bak-*` sprawl quietly fill 256–512 GB SSDs overnight.
+2. **Cloud-Sync Corruption Traps**: Placing `.git/`, SQLite `-wal/-shm`, `node_modules/`, or LLM weights inside Google Drive / iCloud Drive / OneDrive causes `SQLITE_CORRUPT`, Git ref corruption, and `fileproviderd` CPU spin-loops.
+3. **Fragmented Multi-Agent Rules**: Maintaining separate rules across Claude Code (`CLAUDE.md`), OpenAI Codex (`AGENTS.md`), Cursor (`.cursor/rules/*.mdc`), Windsurf (`.windsurf/rules/*.md`), Gemini CLI (`GEMINI.md`), and Antigravity causes drift.
+4. **Prompt-Only Rules Get Ignored**: Paper guidelines need a deterministic, ultra-compact **read-only MCP guardrail** (`dingslim mcp`) for pre-flight checks.
 
 ---
 
 ## Quick Start
 
-Requires **Python 3.9+** only (no `pip install` needed):
+### 1. Add `dingslim mcp` (Read-Only Runtime Guardrail, ~712 tokens total schema)
+
+```json
+{
+  "mcpServers": {
+    "dingslim": {
+      "command": "uvx",
+      "args": ["dingslim", "mcp"]
+    }
+  }
+}
+```
+
+Exposes exactly **4 strictly read-only tools** (`readOnlyHint: true`, never deletes or moves files):
+- `dingslim_disk_budget(path, planned_write_mb)` — checks 80/90/95% watermarks + 15 GiB boot-drive floor and suggests a fallback volume.
+- `dingslim_check_path(path, action)` — classifies protected/credential/cloud-sync/git/workspace paths and validates actions.
+- `dingslim_storage_advice(category, size_mb)` — returns deterministic placement (Local SSD vs Cloud Sync vs External SSD vs NAS).
+- `dingslim_plan_cleanup(scope, root_path, max_items)` — read-only Dry-Run audit for AI bloat and cloud-sync misplacements.
+
+### 2. Unified 4-in-1 Policy Compiler & Multi-Client Sync
 
 ```bash
-# 1. Start the strictly local 127.0.0.1 Web UI (Simple/Expert + EN/中文)
+# Create ~/.dingslim/policy.json (default language=en, global detected clients enabled, project repos untouched)
+python3 -m dingslim policy init
+
+# Preview compiled compact rule block (~579 tokens EN / ~526 tokens ZH)
+python3 -m dingslim policy show
+
+# Inspect drift and unified diff across AI clients
+python3 -m dingslim policy diff
+
+# Dry-run sync (default) and apply with SQLite Undo snapshot
+python3 -m dingslim policy sync
+python3 -m dingslim policy sync --apply
+
+# 1-click rollback to exact pre-sync file contents
+python3 -m dingslim policy rollback <batch_id>
+```
+
+### 3. AI Bloat, Cloud-Sync Audit & Local Web UI
+
+```bash
+# Dry-Run audit for .git / SQLite WAL / node_modules inside Google Drive, iCloud, OneDrive, Dropbox
+# Automatically skips dataless cloud placeholders (macOS SF_DATALESS & Windows RECALL_ON_DATA_ACCESS)
+python3 -m dingslim audit-cloud
+
+# Dry-Run audit for Ollama/HF/LM Studio/Docker/uv/pip/DerivedData/stale .venv/.bak sprawl
+python3 -m dingslim audit-ai
+
+# Start the strictly local 127.0.0.1 Web UI (Simple/Expert + EN/中文)
 python3 -m dingslim serve --port 8765 --open
+```
 
-# 2. Scan a folder for largest folders/files and Traffic-Light suggestions
+### 4. Classic Disk Doctor, Two-Stage SHA-256 Duplicates & Safe Mover
+
+```bash
 python3 -m dingslim scan /path/to/folder
-
-# 3. Run Two-Stage SHA-256 exact duplicate finder
 python3 -m dingslim duplicates /path/to/folder
-
-# 4. Read-only Dry-Run migration plan
 python3 -m dingslim plan-move /path/to/source /Volumes/ExternalSSD/Moved
-
-# 5. Execute SHA-256 verified migration (creates symlink/junction + Undo Ledger entry)
 python3 -m dingslim move /path/to/source /Volumes/ExternalSSD/Moved --yes
-
-# 6. 1-Click SHA-256 verified rollback
 python3 -m dingslim undo <batch_id>
 ```
 
 ---
 
-## Local Web UI Security
+## Storage Tiering Playbook
 
-- Binds strictly to `127.0.0.1` loopback (refuses non-loopback hosts).
-- Enforces per-session CSRF token (`X-DingSlim-Token`) and `Origin` header validation on all API endpoints.
-- Strict Content Security Policy: `default-src 'self'; script-src 'self'; style-src 'self'` with **zero inline `style=` attributes** or inline scripts.
-- Apple-native minimalist light interface (`#F5F5F7` canvas, `#FFFFFF` cards, `#0071E3` accent) with `Simple` / `Expert` and `EN` / `中文` toggles.
+| Tier | Recommended (YES) | Forbidden (NO — Audited & Blocked) |
+| :--- | :--- | :--- |
+| **1. Local SSD** | Active Git repos, active SQLite DBs, IDE workspaces | 20 GB+ LLM weights, 90d+ installers, duplicate downloads |
+| **2. Cloud Sync** (Google Drive / iCloud / OneDrive / Dropbox) | Final Office/PDF deliverables, contracts, cross-device notes | `.git/`, `node_modules/`, `.venv/`, SQLite `-wal/-shm`, VM/Docker images, `.gguf`/`.safetensors` |
+| **3. External SSD / D:** | Ollama/HF models, cold project archives, raw media, verified backups | Unverified cut/paste without SHA-256 |
+| **4. NAS / Remote Compute** | Shared model hub, team source of truth, encrypted cold backups | Unauthorized writes (read-only by default) |
+
+---
+
+## Safety Iron Laws
+
+1. **Dry-Run First, Human-in-the-Loop**: MCP tools are 100% read-only; mutations require explicit human confirmation in WebUI or CLI.
+2. **Zero `rm -rf`**: Deletions go to OS Trash / Recycle Bin (`SHFileOperationW` on Windows, Trash on macOS, FreeDesktop Trash on Linux).
+3. **Anti-Hydration Guard**: Never opens/reads cloud-only placeholders (`SF_DATALESS` / `st_blocks == 0` on macOS, `FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS` / `FILE_ATTRIBUTE_OFFLINE` on Windows).
+4. **Verify-Before-Remove Migration + 1-Click Undo**: `Copy -> Per-File SHA-256 Verify -> Atomic Rename -> Junction/Symlink -> SQLite Undo Ledger`.
+5. **Non-Destructive Marker Sync**: Only updates content inside `<!-- DINGSLIM:POLICY:BEGIN ... --> ... <!-- DINGSLIM:POLICY:END -->`; refuses to write on corrupted markers or client char-limit overflow (e.g. Windsurf 6,000-char global cap).
+6. **Hard-Blocked Paths**: System dirs, `.ssh`, `.gnupg`, `.aws`, `.kube`, Keychains, `.env*`, `secrets.json`, `*.pem`, `*.key`, active `.git` roots, and DB lock files.
 
 ---
 
@@ -61,34 +116,6 @@ python3 scripts/privacy_audit.py
 node --check web/app.js
 ```
 
----
-
-## Editions & Offline Ed25519 Licensing
-
-DingSlim uses 100% offline Ed25519 signature verification (`DS2.*` single-product keys & `DK2.*` DingKit Bundle keys) with zero telemetry or license phone-home:
-
-| Edition | Key Format | Included Capabilities |
-|---|---|---|
-| **Simple** (Community) | Free / MIT | Disk Scan & Volume Headroom, Two-Stage SHA-256 Duplicate Finder, Traffic-Light Cleanup Advisor, Dry-Run Migration Plan, Safe Single-Item OS Trash |
-| **Pro** | `DS2` / `DK2` | Everything in Simple + Verified Safe Mover Execution, 1-Click SQLite Undo Ledger, Batch Duplicate Trash, Native macOS Menu-Bar App, Scheduled Disk Watch |
-| **Team** | `DS2 ed=team` / `DK2` | Everything in Pro + Team Cleanup Policy Templates, Team Audit Report (`/api/team/audit-report`), Multi-Host Migration Presets |
-
----
-
-## Dual-Platform Packaging (macOS + Windows)
-
-- **macOS Native Menu-Bar App** (AppKit, zero Electron, Universal `arm64 + x86_64`):
-  ```bash
-  ./macos/build_app.sh --universal --replace
-  ```
-- **Windows 10/11 Portable Packaging & WinGet Manifest**:
-  ```powershell
-  .\windows\build_win.ps1 -Version 0.1.0
-  ```
-  WinGet template: `windows/dingslim.winget.yaml`.
-
----
-
 ## License
 
-MIT License — see [LICENSE](LICENSE).
+**MIT License** — 100% open source, zero feature locks. See [LICENSE](LICENSE).

@@ -18,9 +18,32 @@ from . import __version__, edition
 # PRO-BEGIN
 from . import license as _license
 # PRO-END
+from .mcp_server import TOOLS as MCP_TOOLS
+from .mcp_server import client_mcp_snippet
 from .migrator import MigrationError, UndoLedger, VerificationError, execute_migration, plan_migration, undo_migration
+from .policy import (
+    advise_storage_tier,
+    evaluate_disk_budget,
+    evaluate_path_action,
+    load_policy,
+    save_policy,
+)
+from .rule_sync import (
+    RuleSyncError,
+    compile_policy_markdown,
+    inspect_sync_status,
+    rollback_policy_sync,
+    sync_policies,
+)
 from .safety import SafetyError, move_to_trash
-from .scanner import advise_volumes, analyze_cleanup, find_duplicates, scan_directory
+from .scanner import (
+    advise_volumes,
+    analyze_cleanup,
+    audit_ai_bloat,
+    audit_cloud_misplacements,
+    find_duplicates,
+    scan_directory,
+)
 
 STRICT_CSP = (
     "default-src 'self'; "
@@ -250,7 +273,36 @@ class DingSlimRequestHandler(BaseHTTPRequestHandler):
                     return
                 if path == "/api/ledger":
                     batches = self.server.ledger.list_batches(limit=100)
-                    self._send_json(HTTPStatus.OK, {"ok": True, "batches": batches})
+                    policy_batches = self.server.ledger.list_policy_sync_batches(limit=50)
+                    self._send_json(HTTPStatus.OK, {"ok": True, "batches": batches, "policy_sync_batches": policy_batches})
+                    return
+                if path == "/api/policy":
+                    cfg = load_policy(data_dir=data_dir_str)
+                    compiled = compile_policy_markdown(cfg)
+                    sync_status = inspect_sync_status(cfg, include_diff=False)
+                    sync_batches = self.server.ledger.list_policy_sync_batches(limit=20)
+                    self._send_json(
+                        HTTPStatus.OK,
+                        {
+                            "ok": True,
+                            "policy": cfg,
+                            "compiled": compiled,
+                            "sync_status": sync_status,
+                            "sync_batches": sync_batches,
+                            "mcp_snippet": client_mcp_snippet(use_uvx=True),
+                        },
+                    )
+                    return
+                if path == "/api/mcp/snippet":
+                    self._send_json(
+                        HTTPStatus.OK,
+                        {
+                            "ok": True,
+                            "uvx": client_mcp_snippet(use_uvx=True),
+                            "local": client_mcp_snippet(use_uvx=False),
+                            "tools": [{"name": t["name"], "description": t["description"]} for t in MCP_TOOLS],
+                        },
+                    )
                     return
                 self._send_json(HTTPStatus.NOT_FOUND, {"ok": False, "error": f"Unknown endpoint: {path}"})
                 return
@@ -427,6 +479,86 @@ class DingSlimRequestHandler(BaseHTTPRequestHandler):
                 self._send_json(HTTPStatus.OK, {"ok": True, "undo": result})
                 return
 
+            if path == "/api/policy":
+                raw_policy = body.get("policy") if isinstance(body.get("policy"), dict) else body
+                saved_path = save_policy(raw_policy, data_dir=data_dir_str)
+                cfg = load_policy(policy_path=saved_path)
+                compiled = compile_policy_markdown(cfg)
+                sync_status = inspect_sync_status(cfg, include_diff=False)
+                self._send_json(
+                    HTTPStatus.OK,
+                    {
+                        "ok": True,
+                        "path": os.fspath(saved_path),
+                        "policy": cfg,
+                        "compiled": compiled,
+                        "sync_status": sync_status,
+                    },
+                )
+                return
+
+            if path == "/api/policy/diff":
+                cfg = load_policy(data_dir=data_dir_str)
+                lang = str(body.get("language") or "").strip() or None
+                status = inspect_sync_status(cfg, language=lang, include_diff=True)
+                self._send_json(HTTPStatus.OK, {"ok": True, **status})
+                return
+
+            if path == "/api/policy/sync":
+                cfg = load_policy(data_dir=data_dir_str)
+                dry_run = bool(body.get("dry_run", True))
+                lang = str(body.get("language") or "").strip() or None
+                note = str(body.get("note") or "").strip()
+                result = sync_policies(cfg, dry_run=dry_run, ledger=self.server.ledger, language=lang, note=note)
+                self._send_json(HTTPStatus.OK, {"ok": True, "sync": result})
+                return
+
+            if path == "/api/policy/rollback":
+                batch_id = str(body.get("batch_id") or "").strip()
+                if not batch_id:
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": "'batch_id' is required."})
+                    return
+                result = rollback_policy_sync(batch_id, ledger=self.server.ledger)
+                self._send_json(HTTPStatus.OK, {"ok": True, "rollback": result})
+                return
+
+            if path == "/api/audit/cloud":
+                roots = body.get("cloud_roots") if isinstance(body.get("cloud_roots"), list) else None
+                max_depth = max(1, min(int(body.get("max_depth", 5)), 12))
+                max_items = max(5, min(int(body.get("max_items", 50)), 200))
+                result = audit_cloud_misplacements(cloud_roots=roots, max_depth=max_depth, max_items=max_items)
+                self._send_json(HTTPStatus.OK, {"ok": True, "audit": result})
+                return
+
+            if path == "/api/audit/ai":
+                cfg = load_policy(data_dir=data_dir_str)
+                wroots = body.get("workspace_roots")
+                if not isinstance(wroots, list):
+                    wroots = cfg.get("storage_tiers", {}).get("local_ssd", {}).get("paths", [])
+                stale_days = max(7, min(int(body.get("stale_days", 60)), 365))
+                max_items = max(5, min(int(body.get("max_items", 50)), 200))
+                result = audit_ai_bloat(workspace_roots=wroots, stale_days=stale_days, max_items=max_items)
+                self._send_json(HTTPStatus.OK, {"ok": True, "audit": result})
+                return
+
+            if path == "/api/policy/check":
+                cfg = load_policy(data_dir=data_dir_str)
+                target_p = str(body.get("path") or "").strip()
+                action = str(body.get("action") or "write").strip()
+                planned_mb = float(body.get("planned_write_mb", 0.0))
+                res_path = evaluate_path_action(target_p, action, policy=cfg)
+                res_budget = evaluate_disk_budget(target_p, planned_mb, policy=cfg)
+                self._send_json(HTTPStatus.OK, {"ok": True, "path_check": res_path, "disk_budget": res_budget})
+                return
+
+            if path == "/api/policy/advice":
+                cfg = load_policy(data_dir=data_dir_str)
+                category = str(body.get("category") or "").strip()
+                size_mb = float(body.get("size_mb", 0.0))
+                res = advise_storage_tier(category, size_mb, policy=cfg)
+                self._send_json(HTTPStatus.OK, {"ok": True, "advice": res})
+                return
+
             self._send_json(HTTPStatus.NOT_FOUND, {"ok": False, "error": f"Unknown endpoint: {path}"})
         except edition.EditionError as exc:
             self._send_json(
@@ -441,7 +573,7 @@ class DingSlimRequestHandler(BaseHTTPRequestHandler):
             )
         except SafetyError as exc:
             self._send_json(HTTPStatus.FORBIDDEN, {"ok": False, "error": str(exc)})
-        except (VerificationError, MigrationError) as exc:
+        except (VerificationError, MigrationError, RuleSyncError) as exc:
             self._send_json(HTTPStatus.CONFLICT, {"ok": False, "error": str(exc)})
         except (FileNotFoundError, NotADirectoryError, ValueError) as exc:
             self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": str(exc)})

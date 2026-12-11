@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="dingslim-token" content="">
-  <title>DingSlim — Disk Doctor &amp; Safe Mover</title>
+  <title>DingSlim — AI Disk Guardian &amp; Unified Policy Sync</title>
   <link rel="icon" type="image/svg+xml" href="/icon.svg">
   <link rel="stylesheet" href="/styles.css">
 </head>
@@ -15,8 +15,8 @@
       <div>
         <div class="brand-title">
           <span>DingSlim</span>
-          <span class="version-pill" id="versionPill">v0.1.0</span>
-          <button type="button" class="edition-pill" id="editionPill" data-i18n="editionSimple">Simple · Free</button>
+          <span class="version-pill" id="versionPill">v0.2.0</span>
+          <button type="button" class="edition-pill" id="editionPill" data-i18n="editionSimple">MIT · Open Source</button>
         </div>
         <div class="brand-sub" data-i18n="tagline">100% Local · Zero Telemetry · Verified Safety</div>
       </div>
@@ -56,6 +56,12 @@
           </button>
         </li>
         <li>
+          <button type="button" class="nav-btn" data-tab="policy">
+            <span class="nav-dot dot-indigo" aria-hidden="true"></span>
+            <span data-i18n="navPolicy">AI Rules &amp; MCP</span>
+          </button>
+        </li>
+        <li>
           <button type="button" class="nav-btn" data-tab="ledger">
             <span class="nav-dot dot-gray" aria-hidden="true"></span>
             <span data-i18n="navLedger">Undo Ledger</span>
@@ -63,8 +69,8 @@
         </li>
         <li>
           <button type="button" class="nav-btn" data-tab="license">
-            <span class="nav-dot dot-indigo" aria-hidden="true"></span>
-            <span data-i18n="navLicense">Plans &amp; License</span>
+            <span class="nav-dot dot-blue" aria-hidden="true"></span>
+            <span data-i18n="navLicense">Open Source &amp; Audit</span>
           </button>
         </li>
       </ul>
@@ -376,6 +382,141 @@
           </div>
         </div>
       </section>
+      <!-- TAB 4.5: AI RULES, STORAGE TIERING & MCP GUARDRAIL -->
+      <section id="tab-policy" class="tab-panel">
+        <div class="panel-head">
+          <div>
+            <h1 data-i18n="policyTitle">AI Governance, Storage Tiering &amp; MCP Guardrail</h1>
+            <p class="subtitle" data-i18n="policySubtitle">Compile ~/.dingslim/policy.json into ultra-compact rules across Claude Code, Codex, Cursor, Windsurf, Gemini CLI &amp; Antigravity — backed by read-only dingslim mcp.</p>
+          </div>
+          <div class="btn-group">
+            <button type="button" class="btn" id="refreshPolicyBtn" data-i18n="refreshPolicy">Refresh Policy</button>
+            <button type="button" class="btn" id="policyDiffBtn" data-i18n="policyDiffBtn">Dry-Run Diff</button>
+            <button type="button" class="btn primary" id="policySyncBtn" data-i18n="policySyncBtn">Sync Enabled Clients</button>
+          </div>
+        </div>
+
+        <div class="two-col">
+          <div class="card">
+            <div class="card-head">
+              <h2 data-i18n="policyModulesTitle">4-in-1 Policy Modules &amp; Watermarks</h2>
+              <span class="badge info" id="policyMetricsBadge">—</span>
+            </div>
+            <form id="policyForm" class="policy-form">
+              <div class="policy-check-grid">
+                <label class="policy-check"><input type="checkbox" id="modDiskPolicy" checked> <span data-i18n="modDisk">1. Disk Watermarks &amp; Cloud Tiering</span></label>
+                <label class="policy-check"><input type="checkbox" id="modWorkspaceHygiene" checked> <span data-i18n="modHygiene">2. Workspace &amp; Writing Hygiene (No .bak sprawl)</span></label>
+                <label class="policy-check"><input type="checkbox" id="modMutationSafety" checked> <span data-i18n="modMutation">3. Mutation &amp; SHA-256 Dedup Iron Laws</span></label>
+                <label class="policy-check"><input type="checkbox" id="modSecurityBoundary" checked> <span data-i18n="modSecurity">4. Security &amp; Privacy Boundary</span></label>
+              </div>
+              <div class="form-row">
+                <div class="field field-sm">
+                  <label for="policyLangSelect" data-i18n="policyLangLabel">Compiled Language</label>
+                  <select id="policyLangSelect">
+                    <option value="en">English (Lowest Token Tax)</option>
+                    <option value="zh">中文 (Compact)</option>
+                    <option value="bilingual">Bilingual (EN + 中文)</option>
+                  </select>
+                </div>
+                <div class="field field-sm">
+                  <label for="wmWarnInput">WARN %</label>
+                  <input id="wmWarnInput" type="number" min="50" max="88" value="80">
+                </div>
+                <div class="field field-sm">
+                  <label for="wmLimitInput">LIMIT %</label>
+                  <input id="wmLimitInput" type="number" min="60" max="94" value="90">
+                </div>
+                <div class="field field-sm">
+                  <label for="wmStopInput">STOP %</label>
+                  <input id="wmStopInput" type="number" min="70" max="99" value="95">
+                </div>
+                <div class="field field-actions">
+                  <button type="submit" class="btn primary" id="savePolicyBtn" data-i18n="savePolicyBtn">Save policy.json</button>
+                </div>
+              </div>
+            </form>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <h2 data-i18n="mcpCardTitle">Read-Only MCP Guardrail (dingslim mcp)</h2>
+              <button type="button" class="btn sm" id="copyMcpSnippetBtn" data-i18n="copyMcpBtn">Copy JSON</button>
+            </div>
+            <p class="muted-sm" data-i18n="mcpCardHint">4 read-only tools (~712 tokens total schema). Never deletes or mutates files via MCP.</p>
+            <pre class="audit-pre mono" id="mcpSnippetPre"></pre>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <h2 data-i18n="syncTargetsTitle">Multi-AI Client Sync Status (Non-Destructive Marker Merge)</h2>
+            <span class="badge neutral" id="policyShaBadge">—</span>
+          </div>
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Client</th>
+                  <th>Scope</th>
+                  <th data-i18n="colPath">Path</th>
+                  <th class="num">Budget</th>
+                  <th data-i18n="colStatus">Status</th>
+                </tr>
+              </thead>
+              <tbody id="policyTargetsBody"></tbody>
+            </table>
+          </div>
+          <pre class="audit-pre mono hidden" id="policyDiffPre"></pre>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <h2 data-i18n="cloudAuditTitle">Cloud-Sync Misplacement &amp; AI Bloat Audit (Dry-Run · Zero Hydration)</h2>
+            <div class="btn-group">
+              <button type="button" class="btn" id="runCloudAuditBtn" data-i18n="runCloudAuditBtn">Audit Cloud Drives</button>
+              <button type="button" class="btn" id="runAiAuditBtn" data-i18n="runAiAuditBtn">Audit AI Bloat</button>
+            </div>
+          </div>
+          <div id="v2AuditEmpty" class="empty-state" data-i18n="v2AuditEmpty">Run a read-only Cloud-Sync or AI Bloat audit to spot .git/SQLite WAL in cloud drives, Ollama/HF weights, stale .venv, and .bak sprawl.</div>
+          <div class="table-wrap hidden" id="v2AuditWrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th data-i18n="colTier">Tier</th>
+                  <th>Category</th>
+                  <th data-i18n="colPath">Path</th>
+                  <th class="num" data-i18n="colSize">Size</th>
+                  <th data-i18n="colReason">Reason &amp; Guidance</th>
+                </tr>
+              </thead>
+              <tbody id="v2AuditBody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <h2 data-i18n="policyHistoryTitle">Policy Sync History (1-Click Rollback)</h2>
+          </div>
+          <div id="policyBatchesEmpty" class="empty-state" data-i18n="policyBatchesEmpty">No policy sync batches yet. Every sync snapshots target files to SQLite before writing.</div>
+          <div class="table-wrap hidden" id="policyBatchesWrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th data-i18n="colBatch">Batch ID</th>
+                  <th data-i18n="colTime">Timestamp</th>
+                  <th>Language</th>
+                  <th class="num" data-i18n="colFiles">Files</th>
+                  <th data-i18n="colStatus">Status</th>
+                  <th data-i18n="colAction">Action</th>
+                </tr>
+              </thead>
+              <tbody id="policyBatchesBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
       <!-- TAB 5: PLANS & OFFLINE ED25519 LICENSE -->
       <section id="tab-license" class="tab-panel">
         <div class="panel-head">

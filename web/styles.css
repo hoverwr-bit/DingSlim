@@ -1033,3 +1033,25 @@ input[type="checkbox"]:disabled {
     padding: 18px 16px 36px;
   }
 }
+
+.policy-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.policy-check-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 8px 14px;
+}
+
+.policy-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text);
+  cursor: pointer;
+}

@@ -9,9 +9,33 @@
       navCheckup: "Disk Checkup",
       navCleanup: "Cleanup Advisor",
       navMover: "Safe Mover",
+      navPolicy: "AI Rules & MCP",
       navLedger: "Undo Ledger",
-      navLicense: "Plans & License",
-      editionSimple: "Simple · Free",
+      navLicense: "Open Source & Audit",
+      editionSimple: "MIT · Open Source",
+      policyTitle: "AI Governance, Storage Tiering & MCP Guardrail",
+      policySubtitle: "Compile ~/.dingslim/policy.json into ultra-compact rules across Claude Code, Codex, Cursor, Windsurf, Gemini CLI & Antigravity — backed by read-only dingslim mcp.",
+      refreshPolicy: "Refresh Policy",
+      policyDiffBtn: "Dry-Run Diff",
+      policySyncBtn: "Sync Enabled Clients",
+      policyModulesTitle: "4-in-1 Policy Modules & Watermarks",
+      modDisk: "1. Disk Watermarks & Cloud Tiering",
+      modHygiene: "2. Workspace & Writing Hygiene (No .bak sprawl)",
+      modMutation: "3. Mutation & SHA-256 Dedup Iron Laws",
+      modSecurity: "4. Security & Privacy Boundary",
+      policyLangLabel: "Compiled Language",
+      savePolicyBtn: "Save policy.json",
+      mcpCardTitle: "Read-Only MCP Guardrail (dingslim mcp)",
+      mcpCardHint: "4 read-only tools (~712 tokens total schema). Never deletes or mutates files via MCP.",
+      copyMcpBtn: "Copy JSON",
+      syncTargetsTitle: "Multi-AI Client Sync Status (Non-Destructive Marker Merge)",
+      cloudAuditTitle: "Cloud-Sync Misplacement & AI Bloat Audit (Dry-Run · Zero Hydration)",
+      runCloudAuditBtn: "Audit Cloud Drives",
+      runAiAuditBtn: "Audit AI Bloat",
+      v2AuditEmpty: "Run a read-only Cloud-Sync or AI Bloat audit to spot .git/SQLite WAL in cloud drives, Ollama/HF weights, stale .venv, and .bak sprawl.",
+      policyHistoryTitle: "Policy Sync History (1-Click Rollback)",
+      policyBatchesEmpty: "No policy sync batches yet. Every sync snapshots target files to SQLite before writing.",
+      rollbackBtn: "Rollback",
       editionPro: "Pro · Licensed",
       editionTeam: "Team · Licensed",
       licenseTitle: "Plans & Offline License",
@@ -257,6 +281,30 @@
       undoBtn: "一键撤销",
       planReady: "可执行迁移",
       planBlocked: "已拦截",
+      navPolicy: "AI 规则与 MCP",
+      policyTitle: "AI 治理规范、存储分层与 MCP 护栏",
+      policySubtitle: "从 ~/.dingslim/policy.json 编译极简规则一键同步到 Claude Code / Codex / Cursor / Windsurf / Gemini CLI / Antigravity，并配 4 工具只读 dingslim mcp。",
+      refreshPolicy: "刷新策略",
+      policyDiffBtn: "预览 Diff",
+      policySyncBtn: "同步已启用客户端",
+      policyModulesTitle: "4 合 1 治理模块与水位线",
+      modDisk: "1. 硬盘水位线与云盘存储分层",
+      modHygiene: "2. 书写与目录规范（禁 .bak 蔓生）",
+      modMutation: "3. 删改与 SHA-256 判重铁律",
+      modSecurity: "4. 安全与隐私红线",
+      policyLangLabel: "规则编译语言",
+      savePolicyBtn: "保存 policy.json",
+      mcpCardTitle: "只读 MCP 护栏（dingslim mcp）",
+      mcpCardHint: "仅暴露 4 个只读工具（总 Schema ~712 tokens），永不经 MCP 删改文件。",
+      copyMcpBtn: "复制配置",
+      syncTargetsTitle: "多 AI 客户端同步状态（标记块零破坏合并）",
+      cloudAuditTitle: "云盘误放与 AI 膨胀体检（只读 Dry-Run · 零水合）",
+      runCloudAuditBtn: "巡检云同步盘",
+      runAiAuditBtn: "巡检 AI 膨胀",
+      v2AuditEmpty: "点击上方按钮执行只读体检，发现云盘内 .git/SQLite WAL、Ollama/HF 模型、孤儿 .venv 与 .bak 副本。",
+      policyHistoryTitle: "规则同步历史（一键回滚）",
+      policyBatchesEmpty: "尚无规则同步记录。每次写盘前都会把原文件快照记入本地 SQLite。",
+      rollbackBtn: "一键回滚",
     },
   };
 
@@ -276,6 +324,7 @@
     volumesData: null,
     ledgerBatches: [],
     capabilitiesData: null,
+    policyData: null,
   };
 
   const DEFAULT_TIERS = {
@@ -1157,6 +1206,245 @@
       state.pendingUndoBatch = null;
     });
     document.getElementById("confirmUndoBtn").addEventListener("click", confirmUndoExecution);
+
+    // v2 Policy, Multi-Client Sync, Cloud/AI Audit & MCP Snippet
+    const refreshPolBtn = document.getElementById("refreshPolicyBtn");
+    if (refreshPolBtn) refreshPolBtn.addEventListener("click", loadPolicyPanel);
+    const polForm = document.getElementById("policyForm");
+    if (polForm) polForm.addEventListener("submit", savePolicyFromForm);
+    const polDiffBtn = document.getElementById("policyDiffBtn");
+    if (polDiffBtn) polDiffBtn.addEventListener("click", previewPolicyDiff);
+    const polSyncBtn = document.getElementById("policySyncBtn");
+    if (polSyncBtn) polSyncBtn.addEventListener("click", applyPolicySync);
+    const copyMcpBtn = document.getElementById("copyMcpSnippetBtn");
+    if (copyMcpBtn) copyMcpBtn.addEventListener("click", copyMcpSnippet);
+    const cloudAuditBtn = document.getElementById("runCloudAuditBtn");
+    if (cloudAuditBtn) cloudAuditBtn.addEventListener("click", runCloudAudit);
+    const aiAuditBtn = document.getElementById("runAiAuditBtn");
+    if (aiAuditBtn) aiAuditBtn.addEventListener("click", runAiAudit);
+  }
+
+  async function loadPolicyPanel() {
+    try {
+      const data = await apiRequest("/api/policy");
+      state.policyData = data.policy;
+      renderPolicyPanel(data);
+    } catch (err) {
+      showBanner("err", err.message);
+    }
+  }
+
+  function renderPolicyPanel(data) {
+    const pol = data.policy || {};
+    const mods = pol.modules || {};
+    const wm = pol.watermarks || {};
+    const compiled = data.compiled || {};
+    const syncStatus = data.sync_status || {};
+
+    document.getElementById("modDiskPolicy").checked = mods.disk_policy ? mods.disk_policy.enabled !== false : true;
+    document.getElementById("modWorkspaceHygiene").checked = mods.workspace_hygiene ? mods.workspace_hygiene.enabled !== false : true;
+    document.getElementById("modMutationSafety").checked = mods.mutation_safety ? mods.mutation_safety.enabled !== false : true;
+    document.getElementById("modSecurityBoundary").checked = mods.security_boundary ? mods.security_boundary.enabled !== false : true;
+    document.getElementById("policyLangSelect").value = (pol.profile && pol.profile.language) || "en";
+    document.getElementById("wmWarnInput").value = wm.warn_pct || 80;
+    document.getElementById("wmLimitInput").value = wm.limit_pct || 90;
+    document.getElementById("wmStopInput").value = wm.stop_pct || 95;
+
+    document.getElementById("policyMetricsBadge").textContent =
+      `${compiled.lines || 0} lines · ${compiled.chars || 0} chars · ~${compiled.est_tokens || 0} tok`;
+    document.getElementById("policyShaBadge").textContent = `sha:${compiled.sha8 || "—"}`;
+    document.getElementById("mcpSnippetPre").textContent = JSON.stringify(data.mcp_snippet || {}, null, 2);
+
+    const tbody = document.getElementById("policyTargetsBody");
+    clearNode(tbody);
+    const targets = syncStatus.targets || [];
+    if (!targets.length) {
+      const tr = document.createElement("tr");
+      const td = el("td", "muted-sm", "No enabled sync targets detected.");
+      td.colSpan = 5;
+      tr.appendChild(td);
+      tbody.appendChild(tr);
+    } else {
+      targets.forEach((tgt) => {
+        const tr = document.createElement("tr");
+        const stClass =
+          tgt.status === "IN_SYNC" ? "green" : tgt.status === "OVER_BUDGET" || tgt.status === "CORRUPTED_MARKER" ? "red" : "amber";
+        const tdSt = document.createElement("td");
+        tdSt.appendChild(el("span", `badge ${stClass}`, tgt.status));
+        tr.append(
+          el("td", "mono", tgt.client),
+          el("td", "", tgt.scope),
+          el("td", "mono path-cell", tgt.resolved_path),
+          el("td", "num mono", `${tgt.merged_chars}/${tgt.max_chars}`),
+          tdSt
+        );
+        tbody.appendChild(tr);
+      });
+    }
+
+    const batches = data.sync_batches || [];
+    const emptyEl = document.getElementById("policyBatchesEmpty");
+    const wrapEl = document.getElementById("policyBatchesWrap");
+    const bBody = document.getElementById("policyBatchesBody");
+    clearNode(bBody);
+    if (!batches.length) {
+      emptyEl.classList.remove("hidden");
+      wrapEl.classList.add("hidden");
+    } else {
+      emptyEl.classList.add("hidden");
+      wrapEl.classList.remove("hidden");
+      batches.forEach((b) => {
+        const tr = document.createElement("tr");
+        const tdAct = document.createElement("td");
+        const btn = el("button", "btn sm", t("rollbackBtn"));
+        btn.type = "button";
+        btn.disabled = b.status !== "applied";
+        btn.addEventListener("click", () => rollbackPolicyBatch(b.batch_id));
+        tdAct.appendChild(btn);
+        const tdSt = document.createElement("td");
+        tdSt.appendChild(el("span", `badge ${b.status === "applied" ? "green" : "neutral"}`, b.status));
+        tr.append(
+          el("td", "mono", b.batch_id),
+          el("td", "mono", b.created_at),
+          el("td", "", b.language),
+          el("td", "num", String(b.file_count)),
+          tdSt,
+          tdAct
+        );
+        bBody.appendChild(tr);
+      });
+    }
+  }
+
+  async function savePolicyFromForm(ev) {
+    ev.preventDefault();
+    if (!state.policyData) return;
+    hideBanner();
+    const updated = JSON.parse(JSON.stringify(state.policyData));
+    updated.profile.language = document.getElementById("policyLangSelect").value;
+    updated.watermarks.warn_pct = Number(document.getElementById("wmWarnInput").value);
+    updated.watermarks.limit_pct = Number(document.getElementById("wmLimitInput").value);
+    updated.watermarks.stop_pct = Number(document.getElementById("wmStopInput").value);
+    updated.modules.disk_policy.enabled = document.getElementById("modDiskPolicy").checked;
+    updated.modules.workspace_hygiene.enabled = document.getElementById("modWorkspaceHygiene").checked;
+    updated.modules.mutation_safety.enabled = document.getElementById("modMutationSafety").checked;
+    updated.modules.security_boundary.enabled = document.getElementById("modSecurityBoundary").checked;
+
+    try {
+      await apiRequest("/api/policy", { method: "POST", body: { policy: updated } });
+      showBanner("ok", "Saved ~/.dingslim/policy.json.");
+      await loadPolicyPanel();
+    } catch (err) {
+      showBanner("err", err.message);
+    }
+  }
+
+  async function previewPolicyDiff() {
+    hideBanner();
+    try {
+      const lang = document.getElementById("policyLangSelect").value;
+      const data = await apiRequest("/api/policy/diff", { method: "POST", body: { language: lang } });
+      const diffs = (data.targets || [])
+        .filter((x) => x.diff)
+        .map((x) => `# ${x.client} (${x.resolved_path})\n${x.diff}`)
+        .join("\n");
+      const pre = document.getElementById("policyDiffPre");
+      pre.textContent = diffs || "All enabled client rule files are already in sync.";
+      pre.classList.remove("hidden");
+    } catch (err) {
+      showBanner("err", err.message);
+    }
+  }
+
+  async function applyPolicySync() {
+    hideBanner();
+    try {
+      const lang = document.getElementById("policyLangSelect").value;
+      const data = await apiRequest("/api/policy/sync", { method: "POST", body: { dry_run: false, language: lang } });
+      const s = data.sync || {};
+      showBanner(
+        s.blocked_count ? "warn" : "ok",
+        `Policy sync complete: written=${s.written_count || 0}, skipped=${s.skipped_count || 0}, blocked=${s.blocked_count || 0}${s.batch_id ? ` (batch ${s.batch_id})` : ""}.`
+      );
+      await loadPolicyPanel();
+    } catch (err) {
+      showBanner("err", err.message);
+    }
+  }
+
+  async function rollbackPolicyBatch(batchId) {
+    hideBanner();
+    try {
+      const data = await apiRequest("/api/policy/rollback", { method: "POST", body: { batch_id: batchId } });
+      showBanner("ok", `Rolled back policy sync batch ${batchId} (${data.rollback.restored_count} file(s) restored).`);
+      await loadPolicyPanel();
+    } catch (err) {
+      showBanner("err", err.message);
+    }
+  }
+
+  async function copyMcpSnippet() {
+    const text = document.getElementById("mcpSnippetPre").textContent || "";
+    try {
+      await navigator.clipboard.writeText(text);
+      showBanner("ok", "Copied dingslim mcp JSON config to clipboard.");
+    } catch (_err) {
+      showBanner("info", "Select and copy the JSON snippet from the MCP panel.");
+    }
+  }
+
+  function renderV2AuditFindings(findings, summaryMsg) {
+    const emptyEl = document.getElementById("v2AuditEmpty");
+    const wrapEl = document.getElementById("v2AuditWrap");
+    const tbody = document.getElementById("v2AuditBody");
+    clearNode(tbody);
+    if (!findings || !findings.length) {
+      emptyEl.textContent = summaryMsg || "No issues detected.";
+      emptyEl.classList.remove("hidden");
+      wrapEl.classList.add("hidden");
+      return;
+    }
+    emptyEl.classList.add("hidden");
+    wrapEl.classList.remove("hidden");
+    findings.forEach((f) => {
+      const tr = document.createElement("tr");
+      const tdTier = document.createElement("td");
+      tdTier.appendChild(el("span", `badge ${f.tier}`, String(f.tier || "").toUpperCase()));
+      tr.append(
+        tdTier,
+        el("td", "mono", f.category || ""),
+        el("td", "mono path-cell", f.path || ""),
+        el("td", "num mono", `${f.size_mb || 0} MB`),
+        el("td", "", f.reason || "")
+      );
+      tbody.appendChild(tr);
+    });
+  }
+
+  async function runCloudAudit() {
+    hideBanner();
+    try {
+      const data = await apiRequest("/api/audit/cloud", { method: "POST", body: {} });
+      const a = data.audit || {};
+      const msg = `Cloud audit complete: ${(a.summary && a.summary.cloud_misplacement_count) || 0} finding(s), ${a.skipped_cloud_placeholders || 0} dataless placeholder(s) skipped.`;
+      renderV2AuditFindings(a.findings || [], msg);
+      showBanner("info", msg);
+    } catch (err) {
+      showBanner("err", err.message);
+    }
+  }
+
+  async function runAiAudit() {
+    hideBanner();
+    try {
+      const data = await apiRequest("/api/audit/ai", { method: "POST", body: {} });
+      const a = data.audit || {};
+      const msg = `AI bloat audit complete: ${(a.summary && a.summary.finding_count) || 0} item(s), ${(a.summary && a.summary.ai_bloat_mb) || 0} MB total.`;
+      renderV2AuditFindings(a.findings || [], msg);
+      showBanner("info", msg);
+    } catch (err) {
+      showBanner("err", err.message);
+    }
   }
 
   async function init() {
@@ -1169,6 +1457,7 @@
     await loadCapabilities();
     await loadVolumes();
     await loadLedger();
+    await loadPolicyPanel();
     const params = new URLSearchParams(window.location.search);
     if (params.get("action") === "quick-scan") {
       const scanInput = document.getElementById("scanPathInput");

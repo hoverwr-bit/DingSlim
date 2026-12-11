@@ -1,9 +1,8 @@
 #!/usr/bin/env python3
-"""DingSlim 3-level editions: community (Simple Free / MIT), pro (DS2 / DK2), team (DS2 ed=team / DK2).
+"""DingSlim edition & capability descriptor (v0.2+ is 100% MIT Open Source with zero runtime feature locks).
 
-Community is the public MIT edition (Disk Doctor, Duplicate Finder, Traffic-Light Advice, Dry-Run Plan).
-Pro unlocks Safe Mover execution, 1-Click Undo Ledger, Batch Duplicate Trash, macOS App & Scheduled Watch.
-Team unlocks Team Cleanup Policy, Team Audit Report, and Multi-Host Migration Presets.
+All v2 capabilities (AI bloat & cloud misplacement audit, 4-in-1 policy compiler & multi-client sync,
+read-only dingslim mcp guardrail, SHA-256 Safe Mover, and 1-Click SQLite Undo Ledger) are unlocked by default.
 """
 
 from __future__ import annotations
@@ -16,25 +15,29 @@ from . import license as _license
 
 EDITIONS = ("community", "pro", "team")
 
-# In private local development this remains False so internal workflows & tests run freely.
-# The commercial Pro-Global export flips this to True to enforce signed DS2/DK2 keys at runtime.
-ENFORCE_PRO_LICENSE = False  # PRO-GLOBAL-REPLACE: ENFORCE_PRO_LICENSE = True
+# Full MIT open-source build: runtime feature gating stays permanently disabled (False).
+ENFORCE_PRO_LICENSE = False
 
-# feature -> minimum edition
+# feature -> minimum edition (kept compatible for capability introspection; all features run unlocked when ENFORCE_PRO_LICENSE=False)
 FEATURE_MIN: dict[str, str] = {
-    # Community (Simple Free / MIT)
+    # Community / Open-Source Core (MIT)
     "disk_scan": "community",
     "duplicate_finder": "community",
     "traffic_light_advice": "community",
     "migration_plan": "community",
     "safe_trash_single": "community",
-    # Pro (One-Time DS2 / DingKit Bundle DK2 Ed25519)
+    "ai_bloat_audit": "community",
+    "cloud_misplacement_audit": "community",
+    "policy_compiler": "community",
+    "policy_sync": "community",
+    "mcp_guardrail": "community",
+    # Extended execution capabilities (unlocked by default in open-source build)
     "safe_mover_execute": "pro",
     "undo_ledger": "pro",
     "batch_dedup_trash": "pro",
     "macos_app": "pro",
     "scheduled_disk_watch": "pro",
-    # Team (DS2 ed=team / DingKit Bundle DK2 Ed25519)
+    # Team capabilities
     "team_cleanup_policy": "team",
     "team_audit_report": "team",
     "multi_host_migration_preset": "team",
@@ -125,10 +128,14 @@ def describe(
     now: float | None = None,
 ) -> dict[str, Any]:
     ed, info = detect(data_dir=data_dir, keys=keys, now=now)
+    effective_features = sorted(FEATURE_MIN.keys()) if not ENFORCE_PRO_LICENSE else sorted(
+        features(edition=ed, data_dir=data_dir, keys=keys, now=now)
+    )
     return {
         "edition": ed,
+        "open_source": not ENFORCE_PRO_LICENSE,
         "enforced": ENFORCE_PRO_LICENSE,
-        "features": sorted(features(edition=ed, data_dir=data_dir, keys=keys, now=now)),
+        "features": effective_features,
         "tiers": tier_matrix(),
         "license": info,
     }

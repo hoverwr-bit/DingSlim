@@ -1,4 +1,4 @@
-"""DingSlim Command-Line Interface (scan, duplicates, plan-move, move, undo, ledger, serve)."""
+"""DingSlim Command-Line Interface (scan, duplicates, audit-cloud, policy, mcp, move, undo, ledger, serve)."""
 
 from __future__ import annotations
 
@@ -12,9 +12,33 @@ from typing import Sequence
 
 from . import __version__, edition
 from . import license as _license
+from .mcp_server import serve_stdio
 from .migrator import MigrationError, UndoLedger, execute_migration, plan_migration, undo_migration
+from .policy import (
+    advise_storage_tier,
+    build_default_policy,
+    default_policy_path,
+    evaluate_disk_budget,
+    evaluate_path_action,
+    load_policy,
+    save_policy,
+)
+from .rule_sync import (
+    RuleSyncError,
+    compile_policy_markdown,
+    inspect_sync_status,
+    rollback_policy_sync,
+    sync_policies,
+)
 from .safety import SafetyError
-from .scanner import analyze_cleanup, find_duplicates, format_bytes, scan_directory
+from .scanner import (
+    analyze_cleanup,
+    audit_ai_bloat,
+    audit_cloud_misplacements,
+    find_duplicates,
+    format_bytes,
+    scan_directory,
+)
 from .server import create_server
 
 
@@ -197,6 +221,157 @@ def _cmd_license(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_mcp(args: argparse.Namespace) -> int:
+    return serve_stdio(policy_path=args.policy, data_dir=args.data_dir)
+
+
+def _cmd_audit_cloud(args: argparse.Namespace) -> int:
+    roots = args.root if args.root else None
+    res = audit_cloud_misplacements(cloud_roots=roots, max_depth=args.max_depth, max_items=args.max_items)
+    if args.json:
+        _print_json(res)
+        return 0
+    s = res["summary"]
+    print(f"DingSlim Cloud Misplacement Audit (Dry-Run, {res['elapsed_ms']} ms)")
+    print(f"  Cloud roots scanned: {len(res['cloud_roots'])} | Skipped dataless placeholders: {res['skipped_cloud_placeholders']}")
+    print(f"  Findings: {s['cloud_misplacement_count']} (Red={s['red_count']}, Amber={s['amber_count']}, Total={s['total_mb']} MB)")
+    for f in res["findings"][:20]:
+        print(f"  [{f['tier'].upper():<5}] {f['category']:<20} {f['size_mb']:>7.1f} MB  {f['path']}")
+        print(f"         -> {f['reason']}")
+    return 0
+
+
+def _cmd_audit_ai(args: argparse.Namespace) -> int:
+    policy = load_policy(policy_path=args.policy, data_dir=args.data_dir)
+    wroots = args.workspace if args.workspace else policy.get("storage_tiers", {}).get("local_ssd", {}).get("paths", [])
+    res = audit_ai_bloat(workspace_roots=wroots, stale_days=args.stale_days, max_items=args.max_items)
+    if args.json:
+        _print_json(res)
+        return 0
+    s = res["summary"]
+    print(f"DingSlim AI Bloat Audit (Dry-Run, {res['elapsed_ms']} ms)")
+    print(f"  Green reclaimable: {s['reclaimable_green_mb']} MB | Amber review: {s['review_amber_mb']} MB | Total: {s['ai_bloat_mb']} MB")
+    for f in res["findings"][:20]:
+        print(f"  [{f['tier'].upper():<5}] {f['category']:<20} {f['size_mb']:>7.1f} MB  {f['path']}")
+    return 0
+
+
+def _cmd_policy(args: argparse.Namespace) -> int:
+    act = args.policy_action
+    policy_path = getattr(args, "policy", None)
+    data_dir = getattr(args, "data_dir", None)
+
+    if act == "init":
+        target_p = Path(policy_path).expanduser() if policy_path else default_policy_path(data_dir)
+        if target_p.exists() and not args.force:
+            cfg = load_policy(policy_path=target_p)
+            out = {"ok": True, "created": False, "path": os.fspath(target_p), "policy": cfg}
+        else:
+            cfg = build_default_policy()
+            if args.language:
+                cfg["profile"]["language"] = args.language
+            saved = save_policy(cfg, policy_path=target_p)
+            out = {"ok": True, "created": True, "path": os.fspath(saved), "policy": cfg}
+        if args.json:
+            _print_json(out)
+            return 0
+        print(f"DingSlim policy {'initialized' if out['created'] else 'already exists'}: {out['path']}")
+        return 0
+
+    cfg = load_policy(policy_path=policy_path, data_dir=data_dir)
+
+    if act == "show":
+        compiled = compile_policy_markdown(cfg, language=args.language)
+        if args.json:
+            _print_json({"policy": cfg, "compiled": compiled})
+            return 0
+        print(
+            f"DingSlim Policy ({cfg['profile']['name']}, lang={compiled['language']}, "
+            f"{compiled['lines']} lines, {compiled['chars']} chars, ~{compiled['est_tokens']} tokens, sha={compiled['sha8']})\n"
+        )
+        print(compiled["block"])
+        return 0
+
+    if act in ("status", "diff"):
+        res = inspect_sync_status(cfg, language=args.language, include_diff=(act == "diff"))
+        if args.json:
+            _print_json(res)
+            return 0
+        c = res["compiled"]
+        print(f"DingSlim Policy Sync Status (lang={c['language']}, sha={c['sha8']}, {c['chars']} chars / ~{c['est_tokens']} tokens)")
+        for t in res["targets"]:
+            print(f"  [{t['status']:<16}] {t['client']:<12} ({t['scope']:<6}) {t['resolved_path']} ({t['merged_chars']}/{t['max_chars']} chars)")
+            if t["error"]:
+                print(f"      ERROR: {t['error']}")
+            if act == "diff" and t["diff"]:
+                print(t["diff"])
+        return 0
+
+    if act == "sync":
+        ledger = UndoLedger(args.ledger) if args.ledger else UndoLedger(Path(data_dir) / "ledger.sqlite3" if data_dir else None)
+        res = sync_policies(cfg, dry_run=not args.apply, ledger=ledger, language=args.language, note=args.note)
+        if args.json:
+            _print_json(res)
+            return 0
+        if res["dry_run"]:
+            print(f"DingSlim Policy Sync Dry-Run (pass --apply to write): planned={res['planned_count']}, skipped={res['skipped_count']}, blocked={res['blocked_count']}")
+            for w in res["planned"]:
+                print(f"  [PLAN   ] {w['client']:<12} {w['target_path']} ({w['status_before']})")
+        else:
+            print(f"DingSlim Policy Sync Applied (batch_id={res['batch_id']}): written={res['written_count']}, skipped={res['skipped_count']}, blocked={res['blocked_count']}")
+            for w in res["written"]:
+                print(f"  [WRITTEN] {w['client']:<12} {w['target_path']}")
+            if res["batch_id"]:
+                print(f"  Rollback: dingslim policy rollback {res['batch_id']}")
+        for b in res["blocked"]:
+            print(f"  [BLOCKED] {b['client']:<12} {b['path']} — {b['error']}")
+        return 0
+
+    if act == "rollback":
+        ledger = UndoLedger(args.ledger) if args.ledger else UndoLedger(Path(data_dir) / "ledger.sqlite3" if data_dir else None)
+        res = rollback_policy_sync(args.batch_id, ledger=ledger)
+        if args.json:
+            _print_json(res)
+            return 0
+        print(f"Policy Sync Rolled Back (batch_id={res['batch_id']}, restored={res['restored_count']})")
+        for r in res["restored"]:
+            print(f"  [{r['action']}] {r['path']}")
+        return 0
+
+    if act == "budget":
+        res = evaluate_disk_budget(args.path, args.mb, policy=cfg)
+        if args.json:
+            _print_json(res)
+            return 0 if res["verdict"] != "deny" else 2
+        print(f"[{res['status']}] {res['verdict'].upper()} — {res['recommendation']}")
+        return 0 if res["verdict"] != "deny" else 2
+
+    if act == "check":
+        res = evaluate_path_action(args.path, args.action, policy=cfg)
+        if args.json:
+            _print_json(res)
+            return 0 if res["allowed"] else 2
+        print(f"[{res['decision'].upper()}] class={res['classification']} tier={res['storage_tier']} placeholder={res['is_cloud_placeholder']}")
+        for r in res["reasons"]:
+            print(f"  - {r}")
+        if res["safe_alternative"]:
+            print(f"  Safe alternative: {res['safe_alternative']}")
+        return 0 if res["allowed"] else 2
+
+    if act == "advice":
+        res = advise_storage_tier(args.category, args.mb, policy=cfg)
+        if args.json:
+            _print_json(res)
+            return 0
+        print(f"Recommended Tier: {res['recommended_tier']} | Roots: {', '.join(res['recommended_roots'])}")
+        print(f"  Rationale: {res['rationale']}")
+        if res["migration_hint"]:
+            print(f"  Hint: {res['migration_hint']}")
+        return 0
+
+    raise ValueError(f"Unknown policy action: {act}")
+
+
 def _cmd_serve(args: argparse.Namespace) -> int:
     srv = None
     last_err: OSError | None = None
@@ -323,6 +498,97 @@ def build_parser() -> argparse.ArgumentParser:
     p_lic_install.add_argument("--json", action="store_true")
     p_lic_install.set_defaults(func=_cmd_license)
 
+    # v2: Read-only stdio MCP server
+    p_mcp = sub.add_parser("mcp", help="Start the zero-dependency read-only stdio MCP guardrail server")
+    p_mcp.add_argument("--policy", default=None, help="Optional custom policy.json path")
+    p_mcp.add_argument("--data-dir", default=None, help="Optional custom DingSlim data directory")
+    p_mcp.set_defaults(func=_cmd_mcp)
+
+    # v2: Cloud misplacement & AI bloat Dry-Run audits
+    p_acloud = sub.add_parser("audit-cloud", help="Dry-Run audit for .git/SQLite/node_modules inside cloud-synced folders")
+    p_acloud.add_argument("--root", action="append", default=[], help="Explicit cloud root(s) to audit (defaults to auto-detect)")
+    p_acloud.add_argument("--max-depth", type=int, default=5)
+    p_acloud.add_argument("--max-items", type=int, default=50)
+    p_acloud.add_argument("--json", action="store_true")
+    p_acloud.set_defaults(func=_cmd_audit_cloud)
+
+    p_aai = sub.add_parser("audit-ai", help="Dry-Run audit for AI bloat (Ollama/HF/LM Studio/Docker/uv/stale venv/.bak)")
+    p_aai.add_argument("--workspace", action="append", default=[], help="Workspace root(s) to scan for stale venv/node_modules/.bak")
+    p_aai.add_argument("--stale-days", type=int, default=60)
+    p_aai.add_argument("--max-items", type=int, default=50)
+    p_aai.add_argument("--policy", default=None)
+    p_aai.add_argument("--data-dir", default=None)
+    p_aai.add_argument("--json", action="store_true")
+    p_aai.set_defaults(func=_cmd_audit_ai)
+
+    # v2: Unified 4-in-1 policy compiler, multi-client sync & guardrails
+    p_pol = sub.add_parser("policy", help="Manage ~/.dingslim/policy.json, multi-AI rule sync, and runtime guardrails")
+    pol_sub = p_pol.add_subparsers(dest="policy_action", required=True)
+
+    p_pinit = pol_sub.add_parser("init", help="Create default ~/.dingslim/policy.json")
+    p_pinit.add_argument("--policy", default=None)
+    p_pinit.add_argument("--data-dir", default=None)
+    p_pinit.add_argument("--language", choices=("en", "zh", "bilingual"), default=None)
+    p_pinit.add_argument("--force", action="store_true", help="Overwrite existing policy.json")
+    p_pinit.add_argument("--json", action="store_true")
+    p_pinit.set_defaults(func=_cmd_policy)
+
+    p_pshow = pol_sub.add_parser("show", help="Compile and print the compact AI rule block")
+    p_pshow.add_argument("--policy", default=None)
+    p_pshow.add_argument("--data-dir", default=None)
+    p_pshow.add_argument("--language", choices=("en", "zh", "bilingual"), default=None)
+    p_pshow.add_argument("--json", action="store_true")
+    p_pshow.set_defaults(func=_cmd_policy)
+
+    for sub_name, sub_help in (("status", "Inspect sync drift across enabled AI clients"), ("diff", "Show unified diff for all enabled AI clients")):
+        p_ps = pol_sub.add_parser(sub_name, help=sub_help)
+        p_ps.add_argument("--policy", default=None)
+        p_ps.add_argument("--data-dir", default=None)
+        p_ps.add_argument("--language", choices=("en", "zh", "bilingual"), default=None)
+        p_ps.add_argument("--json", action="store_true")
+        p_ps.set_defaults(func=_cmd_policy)
+
+    p_psync = pol_sub.add_parser("sync", help="Dry-run or apply non-destructive policy sync to AI clients")
+    p_psync.add_argument("--policy", default=None)
+    p_psync.add_argument("--data-dir", default=None)
+    p_psync.add_argument("--ledger", default=None)
+    p_psync.add_argument("--language", choices=("en", "zh", "bilingual"), default=None)
+    p_psync.add_argument("--note", default="")
+    p_psync.add_argument("--apply", action="store_true", help="Write changes (default is read-only Dry-Run)")
+    p_psync.add_argument("--json", action="store_true")
+    p_psync.set_defaults(func=_cmd_policy)
+
+    p_proll = pol_sub.add_parser("rollback", help="Roll back a policy sync batch using the SQLite Undo Ledger")
+    p_proll.add_argument("batch_id", help="Policy sync batch ID (psync-...)")
+    p_proll.add_argument("--data-dir", default=None)
+    p_proll.add_argument("--ledger", default=None)
+    p_proll.add_argument("--json", action="store_true")
+    p_proll.set_defaults(func=_cmd_policy)
+
+    p_pbud = pol_sub.add_parser("budget", help="Check volume 80/90/95% watermarks for a planned write")
+    p_pbud.add_argument("path")
+    p_pbud.add_argument("--mb", type=float, default=0.0, help="Planned write size in MiB")
+    p_pbud.add_argument("--policy", default=None)
+    p_pbud.add_argument("--data-dir", default=None)
+    p_pbud.add_argument("--json", action="store_true")
+    p_pbud.set_defaults(func=_cmd_policy)
+
+    p_pchk = pol_sub.add_parser("check", help="Validate a path and planned action against policy.json")
+    p_pchk.add_argument("path")
+    p_pchk.add_argument("action", choices=("read", "write", "create_repo", "install_deps", "create_db", "backup_copy", "delete", "move"))
+    p_pchk.add_argument("--policy", default=None)
+    p_pchk.add_argument("--data-dir", default=None)
+    p_pchk.add_argument("--json", action="store_true")
+    p_pchk.set_defaults(func=_cmd_policy)
+
+    p_padv = pol_sub.add_parser("advice", help="Get deterministic storage tier advice for a category")
+    p_padv.add_argument("category")
+    p_padv.add_argument("--mb", type=float, default=0.0)
+    p_padv.add_argument("--policy", default=None)
+    p_padv.add_argument("--data-dir", default=None)
+    p_padv.add_argument("--json", action="store_true")
+    p_padv.set_defaults(func=_cmd_policy)
+
     return parser
 
 
@@ -331,7 +597,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = parser.parse_args(argv)
     try:
         return int(args.func(args))
-    except (SafetyError, MigrationError, FileNotFoundError, NotADirectoryError, ValueError) as exc:
+    except (SafetyError, MigrationError, RuleSyncError, FileNotFoundError, NotADirectoryError, ValueError) as exc:
         if getattr(args, "json", False):
             _print_json({"ok": False, "error": str(exc)})
         else:

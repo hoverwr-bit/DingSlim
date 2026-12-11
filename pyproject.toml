@@ -4,16 +4,51 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "dingslim"
-version = "0.1.0"
-description = "Cross-platform Disk Doctor, Two-Stage SHA-256 Duplicate Finder, Traffic-Light Cleanup Advisor, and Safe C-to-D / External Volume Mover with 1-Click Undo Ledger."
+version = "0.2.0"
+description = "Open-source AI Disk Guardian, Storage Tiering Advisor, 4-in-1 Multi-Agent Policy Sync (CLAUDE.md/AGENTS.md/Cursor/Windsurf/Gemini), Read-Only MCP Guardrail, and SHA-256 Safe Mover with 1-Click Undo."
 readme = "README.md"
 requires-python = ">=3.9"
 license = { text = "MIT" }
 authors = [{ name = "DingKit" }]
-keywords = ["disk-doctor", "duplicate-finder", "sha256", "safe-mover", "undo-ledger", "local-first"]
+keywords = [
+  "disk-guardian",
+  "ai-storage",
+  "storage-tiering",
+  "mcp",
+  "agents-md",
+  "claude-md",
+  "policy-sync",
+  "duplicate-finder",
+  "sha256",
+  "undo-ledger",
+  "local-first",
+]
+classifiers = [
+  "Development Status :: 4 - Beta",
+  "License :: OSI Approved :: MIT License",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.9",
+  "Programming Language :: Python :: 3.10",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Topic :: System :: Filesystems",
+  "Topic :: Software Development :: Quality Assurance",
+]
+
+[project.urls]
+Homepage = "https://dingkit.dev"
+Repository = "https://github.com/hoverwr-bit/DingSlim"
+Issues = "https://github.com/hoverwr-bit/DingSlim/issues"
 
 [project.scripts]
 dingslim = "dingslim.cli:main"
 
-[tool.setuptools.packages.find]
-include = ["dingslim*"]
+[tool.setuptools]
+packages = ["dingslim", "dingslim.web"]
+
+[tool.setuptools.package-dir]
+"dingslim" = "dingslim"
+"dingslim.web" = "web"
+
+[tool.setuptools.package-data]
+"dingslim.web" = ["*.html", "*.css", "*.js", "*.svg"]

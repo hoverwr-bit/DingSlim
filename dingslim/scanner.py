@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 import sys
 import time
 from collections import defaultdict
@@ -10,6 +11,9 @@ from pathlib import Path
 from typing import Any
 
 from .safety import (
+    detect_cloud_roots,
+    is_cloud_placeholder,
+    is_in_cloud_sync_path,
     is_protected_path,
     is_reparse_or_symlink,
     list_volumes,
@@ -53,6 +57,13 @@ _MEDIA_ARCHIVE_EXTS: frozenset[str] = frozenset(
     {".mp4", ".mov", ".mkv", ".avi", ".zip", ".tar", ".gz", ".tgz", ".7z", ".rar", ".iso", ".bak"}
 )
 _JUNK_META_FILES: frozenset[str] = frozenset({".ds_store", "thumbs.db", "desktop.ini"})
+_PYTHON_VENV_DIRS: frozenset[str] = frozenset({".venv", "venv", ".conda"})
+_CLOUD_DEV_BLOAT_DIRS: frozenset[str] = frozenset(
+    {"node_modules", ".venv", "venv", ".conda", "__pycache__", "deriveddata", "target", ".next", ".nuxt", ".turbo"}
+)
+_CLOUD_SQLITE_SUFFIXES: tuple[str, ...] = ("-wal", "-shm", ".sqlite-wal", ".sqlite-shm", ".db-wal", ".db-shm")
+_CLOUD_BULK_BINARY_EXTS: frozenset[str] = frozenset({".gguf", ".safetensors", ".vmdk", ".vhdx", ".qcow2", ".vdi"})
+_GIT_BAK_SPRAWL_RE = re.compile(r"(?:\.bak(?:[-_.][\w-]+)?|_copy(?:[-_.]\d+)?)(?:\.[^./\\]+)?$", re.I)
 
 
 def format_bytes(num_bytes: int) -> str:
@@ -102,8 +113,10 @@ def scan_directory(
     scanned_dirs = 0
     total_bytes = 0
     skipped_symlinks = 0
+    skipped_cloud_placeholders = 0
     skipped_errors = 0
     truncated = False
+    root_in_cloud, _ = is_in_cloud_sync_path(root)
 
     # Iterative DFS stack: (dir_path_str, depth)
     stack: list[tuple[str, int]] = [(os.fspath(root), 0)]
@@ -138,6 +151,9 @@ def scan_directory(
                         stack.append((entry_path, depth + 1))
                 elif entry.is_file(follow_symlinks=False):
                     st = entry.stat(follow_symlinks=False)
+                    if is_cloud_placeholder(entry_path, st, in_cloud_root=root_in_cloud):
+                        skipped_cloud_placeholders += 1
+                        continue
                     size = st.st_size
                     scanned_files += 1
                     total_bytes += size
@@ -222,6 +238,7 @@ def scan_directory(
         "large_file_threshold_bytes": large_threshold,
         "large_files_count": large_over_threshold,
         "skipped_symlinks": skipped_symlinks,
+        "skipped_cloud_placeholders": skipped_cloud_placeholders,
         "skipped_errors": skipped_errors,
         "truncated": truncated,
         "elapsed_ms": elapsed_ms,
@@ -249,8 +266,10 @@ def find_duplicates(
 
     by_size: dict[int, list[dict[str, Any]]] = defaultdict(list)
     total_files_scanned = 0
+    skipped_cloud_placeholders = 0
     skipped_errors = 0
     truncated = False
+    root_in_cloud, _ = is_in_cloud_sync_path(root)
 
     stack: list[tuple[str, int]] = [(os.fspath(root), 0)]
     while stack:
@@ -277,8 +296,11 @@ def find_duplicates(
                     if depth < max_depth:
                         stack.append((epath, depth + 1))
                 elif entry.is_file(follow_symlinks=False):
-                    total_files_scanned += 1
                     st = entry.stat(follow_symlinks=False)
+                    if is_cloud_placeholder(epath, st, in_cloud_root=root_in_cloud):
+                        skipped_cloud_placeholders += 1
+                        continue
+                    total_files_scanned += 1
                     if st.st_size < min_size_bytes:
                         continue
                     prot, prot_reason = is_protected_path(epath, check_git_root=False)
@@ -376,6 +398,7 @@ def find_duplicates(
         "root": os.fspath(root),
         "min_size_bytes": min_size_bytes,
         "truncated": truncated,
+        "skipped_cloud_placeholders": skipped_cloud_placeholders,
         "skipped_errors": skipped_errors,
         "elapsed_ms": elapsed_ms,
         "stage_stats": {
@@ -472,16 +495,23 @@ def analyze_cleanup(
 
     # 2. Walk directory tree for caches, installers, empty dirs, large stale media/archives, and Red protected items
     entries_seen = 0
+    skipped_cloud_placeholders = 0
+    root_in_cloud, _ = is_in_cloud_sync_path(root)
     stack: list[tuple[str, int]] = [(os.fspath(root), 0)]
 
     def _dir_size(target: str) -> int:
+        nonlocal skipped_cloud_placeholders
         total = 0
         for r, _d, files in os.walk(target, followlinks=False):
             for fn in files:
                 fp = os.path.join(r, fn)
                 try:
                     if not os.path.islink(fp):
-                        total += os.stat(fp).st_size
+                        fst = os.lstat(fp)
+                        if is_cloud_placeholder(fp, fst, in_cloud_root=root_in_cloud):
+                            skipped_cloud_placeholders += 1
+                            continue
+                        total += fst.st_size
                 except OSError:
                     pass
         return total
@@ -580,11 +610,28 @@ def analyze_cleanup(
                         )
                         continue
 
+                    if elow in _PYTHON_VENV_DIRS and st.st_mtime < stale_cutoff:
+                        sz = _dir_size(epath)
+                        _add_item(
+                            path=epath,
+                            tier="green",
+                            category="stale_python_venv",
+                            size_bytes=sz,
+                            reason=f"Untouched Python virtual environment ({ename}, > {stale_days} days old).",
+                            action_hint="Safe to move to OS Trash; recreate cleanly via uv/pip.",
+                            is_dir=True,
+                            locked=False,
+                        )
+                        continue
+
                     if depth < max_depth:
                         stack.append((epath, depth + 1))
 
                 elif entry.is_file(follow_symlinks=False):
                     st = entry.stat(follow_symlinks=False)
+                    if is_cloud_placeholder(epath, st, in_cloud_root=root_in_cloud):
+                        skipped_cloud_placeholders += 1
+                        continue
                     size = st.st_size
                     ext = Path(ename).suffix.lower()
 
@@ -610,6 +657,21 @@ def analyze_cleanup(
                             size_bytes=size,
                             reason=f"OS folder thumbnail/view metadata ({ename}).",
                             action_hint="Safe to move to OS Trash.",
+                            is_dir=False,
+                            locked=False,
+                        )
+                        continue
+
+                    if _GIT_BAK_SPRAWL_RE.search(elow) and (
+                        (Path(current_dir) / ".git").exists() or (root / ".git").exists()
+                    ):
+                        _add_item(
+                            path=epath,
+                            tier="green",
+                            category="git_bak_sprawl",
+                            size_bytes=size,
+                            reason=f"Backup copy sprawl ({ename}) inside a Git repository.",
+                            action_hint="Git tracks history; move redundant .bak/*_copy file to OS Trash.",
                             is_dir=False,
                             locked=False,
                         )
@@ -662,8 +724,338 @@ def analyze_cleanup(
     return {
         "root": os.fspath(root),
         "elapsed_ms": int((time.monotonic() - t0) * 1000),
+        "skipped_cloud_placeholders": skipped_cloud_placeholders,
         "summary": summary,
         "items": items,
+    }
+
+
+def _safe_dir_size_no_hydrate(target: Path, *, in_cloud: bool = False, max_files: int = 20000) -> tuple[int, int]:
+    """Compute local disk bytes of a directory without hydrating cloud placeholders."""
+    total = 0
+    skipped_placeholders = 0
+    seen = 0
+    for r, _dirs, files in os.walk(target, followlinks=False):
+        for fn in files:
+            seen += 1
+            if seen > max_files:
+                return total, skipped_placeholders
+            fp = os.path.join(r, fn)
+            try:
+                if os.path.islink(fp):
+                    continue
+                st = os.lstat(fp)
+                if is_cloud_placeholder(fp, st, in_cloud_root=in_cloud):
+                    skipped_placeholders += 1
+                    continue
+                total += st.st_size
+            except OSError:
+                pass
+    return total, skipped_placeholders
+
+
+def audit_ai_bloat(
+    *,
+    home: str | os.PathLike[str] | None = None,
+    workspace_roots: list[str] | tuple[str, ...] | None = None,
+    stale_days: int = 60,
+    max_items: int = 50,
+) -> dict[str, Any]:
+    """Read-only Dry-Run audit of AI-era disk bloat (Ollama/HF/LM Studio/Docker/uv/pip/DerivedData/stale venv)."""
+    t0 = time.monotonic()
+    base_home = Path(home).expanduser() if home is not None else Path.home()
+    findings: list[dict[str, Any]] = []
+    skipped_placeholders = 0
+
+    hotspots: list[tuple[str, str, str, str, str]] = [
+        (".ollama/models", "ai_model_weights", "amber", "migrate_to_external", "Local Ollama LLM weights on boot SSD."),
+        (".cache/huggingface/hub", "ai_model_weights", "amber", "migrate_to_external", "HuggingFace model hub cache."),
+        (".cache/huggingface/tmp", "ai_cache_tmp", "green", "trash_in_webui", "Temporary HuggingFace download staging."),
+        (".lmstudio/models", "ai_model_weights", "amber", "migrate_to_external", "LM Studio local model weights."),
+        (".cache/lm-studio", "ai_cache_tmp", "green", "trash_in_webui", "LM Studio cache folder."),
+        (".cache/uv", "pkg_cache", "green", "trash_in_webui", "Regenerable uv Python package cache."),
+        (".cache/pip", "pkg_cache", "green", "trash_in_webui", "Regenerable pip wheel/http cache."),
+        ("Library/Caches/pip", "pkg_cache", "green", "trash_in_webui", "Regenerable macOS pip cache."),
+        ("Library/Developer/Xcode/DerivedData", "build_cache", "green", "trash_in_webui", "Regenerable Xcode DerivedData build cache."),
+        ("Library/Developer/Xcode/Archives", "cold_archive", "amber", "migrate_to_external", "Historical Xcode build archives."),
+        ("Library/Containers/com.docker.docker/Data/vms", "vm_disk_image", "amber", "migrate_to_external", "Docker Desktop VM disk image storage."),
+        (".colima", "vm_disk_image", "amber", "migrate_to_external", "Colima container VM disk storage."),
+        (".orbstack/data", "vm_disk_image", "amber", "migrate_to_external", "OrbStack container/VM disk storage."),
+    ]
+
+    for rel, category, tier, action, reason in hotspots:
+        cand = base_home / rel
+        if not cand.exists() or is_reparse_or_symlink(cand):
+            continue
+        size_b, sk = _safe_dir_size_no_hydrate(cand, in_cloud=False)
+        skipped_placeholders += sk
+        if size_b <= 0:
+            continue
+        findings.append(
+            {
+                "path": os.fspath(cand),
+                "category": category,
+                "tier": tier,
+                "size_mb": round(size_b / (1024 * 1024), 1),
+                "size_bytes": size_b,
+                "reason": reason,
+                "suggested_action": action,
+            }
+        )
+
+    now = time.time()
+    cutoff = now - stale_days * 86400
+    for wroot in workspace_roots or ():
+        wp = Path(os.path.expanduser(str(wroot)))
+        if not wp.is_dir():
+            continue
+        stack: list[tuple[str, int]] = [(os.fspath(wp), 0)]
+        while stack and len(findings) < max_items * 2:
+            cur, depth = stack.pop()
+            try:
+                with os.scandir(cur) as it:
+                    entries = list(it)
+            except OSError:
+                continue
+            has_git = (Path(cur) / ".git").exists()
+            for entry in entries:
+                epath = entry.path
+                elow = entry.name.lower()
+                try:
+                    if entry.is_symlink() or is_reparse_or_symlink(epath):
+                        continue
+                    if entry.is_dir(follow_symlinks=False):
+                        if elow == ".git":
+                            continue
+                        st = entry.stat(follow_symlinks=False)
+                        if elow in _PYTHON_VENV_DIRS and st.st_mtime < cutoff:
+                            sz, sk = _safe_dir_size_no_hydrate(Path(epath))
+                            skipped_placeholders += sk
+                            findings.append(
+                                {
+                                    "path": epath,
+                                    "category": "stale_python_venv",
+                                    "tier": "green",
+                                    "size_mb": round(sz / (1024 * 1024), 1),
+                                    "size_bytes": sz,
+                                    "reason": f"Stale Python virtualenv ({entry.name}, >{stale_days}d untouched).",
+                                    "suggested_action": "trash_in_webui",
+                                }
+                            )
+                            continue
+                        if elow == "node_modules" and st.st_mtime < cutoff:
+                            sz, sk = _safe_dir_size_no_hydrate(Path(epath))
+                            skipped_placeholders += sk
+                            findings.append(
+                                {
+                                    "path": epath,
+                                    "category": "stale_node_modules",
+                                    "tier": "green",
+                                    "size_mb": round(sz / (1024 * 1024), 1),
+                                    "size_bytes": sz,
+                                    "reason": f"Stale node_modules (>{stale_days}d untouched).",
+                                    "suggested_action": "trash_in_webui",
+                                }
+                            )
+                            continue
+                        if depth < 4:
+                            stack.append((epath, depth + 1))
+                    elif entry.is_file(follow_symlinks=False) and has_git and _GIT_BAK_SPRAWL_RE.search(elow):
+                        st = entry.stat(follow_symlinks=False)
+                        if is_cloud_placeholder(epath, st):
+                            skipped_placeholders += 1
+                            continue
+                        findings.append(
+                            {
+                                "path": epath,
+                                "category": "git_bak_sprawl",
+                                "tier": "green",
+                                "size_mb": round(st.st_size / (1024 * 1024), 2),
+                                "size_bytes": st.st_size,
+                                "reason": f"Redundant backup file '{entry.name}' inside a Git repo.",
+                                "suggested_action": "trash_in_webui",
+                            }
+                        )
+                except OSError:
+                    continue
+
+    findings.sort(key=lambda x: (-x["size_bytes"], x["path"]))
+    trimmed = findings[:max_items]
+    green_mb = round(sum(x["size_bytes"] for x in trimmed if x["tier"] == "green") / (1024 * 1024), 1)
+    amber_mb = round(sum(x["size_bytes"] for x in trimmed if x["tier"] == "amber") / (1024 * 1024), 1)
+    total_mb = round(sum(x["size_bytes"] for x in trimmed) / (1024 * 1024), 1)
+
+    return {
+        "dry_run": True,
+        "elapsed_ms": int((time.monotonic() - t0) * 1000),
+        "skipped_cloud_placeholders": skipped_placeholders,
+        "summary": {
+            "reclaimable_green_mb": green_mb,
+            "review_amber_mb": amber_mb,
+            "ai_bloat_mb": total_mb,
+            "finding_count": len(trimmed),
+        },
+        "findings": trimmed,
+    }
+
+
+def audit_cloud_misplacements(
+    cloud_roots: list[str] | tuple[str, ...] | list[dict[str, str]] | None = None,
+    *,
+    max_depth: int = 5,
+    max_entries: int = 25000,
+    max_items: int = 50,
+) -> dict[str, Any]:
+    """Read-only Dry-Run audit detecting forbidden dev artifacts inside cloud-synced folders.
+
+    Strictly skips dataless cloud placeholders (never triggers hydration downloads).
+    """
+    t0 = time.monotonic()
+    roots_info: list[dict[str, str]] = []
+    if cloud_roots is None:
+        roots_info = detect_cloud_roots()
+    else:
+        for item in cloud_roots:
+            if isinstance(item, dict):
+                p = os.path.expanduser(str(item.get("path", "")))
+                prov = str(item.get("provider", "cloud_sync"))
+            else:
+                p = os.path.expanduser(str(item))
+                _, prov = is_in_cloud_sync_path(p)
+                prov = prov or "cloud_sync"
+            if p and Path(p).is_dir():
+                roots_info.append({"provider": prov, "path": os.path.abspath(p)})
+
+    findings: list[dict[str, Any]] = []
+    skipped_placeholders = 0
+    entries_seen = 0
+    truncated = False
+
+    for rinfo in roots_info:
+        root_path = rinfo["path"]
+        provider = rinfo["provider"]
+        stack: list[tuple[str, int]] = [(root_path, 0)]
+
+        while stack:
+            if entries_seen >= max_entries:
+                truncated = True
+                break
+            cur, depth = stack.pop()
+            try:
+                with os.scandir(cur) as it:
+                    entries = list(it)
+            except OSError:
+                continue
+
+            for entry in entries:
+                if entries_seen >= max_entries:
+                    truncated = True
+                    break
+                entries_seen += 1
+                epath = entry.path
+                ename = entry.name
+                elow = ename.lower()
+
+                try:
+                    if entry.is_symlink() or is_reparse_or_symlink(epath):
+                        continue
+
+                    if entry.is_dir(follow_symlinks=False):
+                        if elow == ".git":
+                            sz, sk = _safe_dir_size_no_hydrate(Path(epath), in_cloud=True, max_files=5000)
+                            skipped_placeholders += sk
+                            findings.append(
+                                {
+                                    "path": cur,
+                                    "provider": provider,
+                                    "category": "cloud_git_repo",
+                                    "tier": "red",
+                                    "size_mb": round(sz / (1024 * 1024), 1),
+                                    "size_bytes": sz,
+                                    "reason": f"Active Git repository (.git) inside {provider}; cloud sync causes ref/index.lock corruption.",
+                                    "suggested_action": "move_out_of_cloud",
+                                }
+                            )
+                            continue
+
+                        if elow in _CLOUD_DEV_BLOAT_DIRS:
+                            sz, sk = _safe_dir_size_no_hydrate(Path(epath), in_cloud=True, max_files=5000)
+                            skipped_placeholders += sk
+                            findings.append(
+                                {
+                                    "path": epath,
+                                    "provider": provider,
+                                    "category": "cloud_dev_bloat",
+                                    "tier": "amber",
+                                    "size_mb": round(sz / (1024 * 1024), 1),
+                                    "size_bytes": sz,
+                                    "reason": f"Dev dependency/build directory '{ename}' inside {provider} causes fileproviderd/sync loops.",
+                                    "suggested_action": "move_out_of_cloud",
+                                }
+                            )
+                            continue
+
+                        if depth < max_depth:
+                            stack.append((epath, depth + 1))
+
+                    elif entry.is_file(follow_symlinks=False):
+                        st = entry.stat(follow_symlinks=False)
+                        if is_cloud_placeholder(epath, st, in_cloud_root=True):
+                            skipped_placeholders += 1
+                            continue
+                        size_b = st.st_size
+                        ext = Path(ename).suffix.lower()
+
+                        if any(elow.endswith(suf) for suf in _CLOUD_SQLITE_SUFFIXES):
+                            findings.append(
+                                {
+                                    "path": epath,
+                                    "provider": provider,
+                                    "category": "cloud_active_sqlite",
+                                    "tier": "red",
+                                    "size_mb": round(size_b / (1024 * 1024), 2),
+                                    "size_bytes": size_b,
+                                    "reason": f"Active SQLite WAL/SHM sidecar '{ename}' inside {provider}; risks SQLITE_CORRUPT.",
+                                    "suggested_action": "move_out_of_cloud",
+                                }
+                            )
+                            continue
+
+                        if ext in _CLOUD_BULK_BINARY_EXTS or elow == "docker.raw":
+                            findings.append(
+                                {
+                                    "path": epath,
+                                    "provider": provider,
+                                    "category": "cloud_bulk_binary",
+                                    "tier": "amber",
+                                    "size_mb": round(size_b / (1024 * 1024), 1),
+                                    "size_bytes": size_b,
+                                    "reason": f"Large model/VM binary '{ename}' inside {provider}; move to external SSD.",
+                                    "suggested_action": "migrate_to_external",
+                                }
+                            )
+                            continue
+                except OSError:
+                    continue
+
+    tier_order = {"red": 0, "amber": 1, "green": 2}
+    findings.sort(key=lambda x: (tier_order.get(x["tier"], 9), -x["size_bytes"], x["path"]))
+    trimmed = findings[:max_items]
+    total_mb = round(sum(x["size_bytes"] for x in trimmed) / (1024 * 1024), 1)
+
+    return {
+        "dry_run": True,
+        "elapsed_ms": int((time.monotonic() - t0) * 1000),
+        "cloud_roots": roots_info,
+        "truncated": truncated,
+        "skipped_cloud_placeholders": skipped_placeholders,
+        "summary": {
+            "cloud_misplacement_count": len(trimmed),
+            "red_count": sum(1 for x in trimmed if x["tier"] == "red"),
+            "amber_count": sum(1 for x in trimmed if x["tier"] == "amber"),
+            "total_mb": total_mb,
+        },
+        "findings": trimmed,
     }
 
 

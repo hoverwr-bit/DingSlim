@@ -197,6 +197,34 @@ class UndoLedger:
 
                 CREATE INDEX IF NOT EXISTS idx_migration_files_batch
                     ON migration_files(batch_id);
+
+                CREATE TABLE IF NOT EXISTS policy_sync_batches (
+                    batch_id TEXT PRIMARY KEY,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL,
+                    status TEXT NOT NULL,
+                    policy_sha256 TEXT NOT NULL,
+                    language TEXT NOT NULL,
+                    file_count INTEGER NOT NULL DEFAULT 0,
+                    note TEXT NOT NULL DEFAULT ''
+                );
+
+                CREATE TABLE IF NOT EXISTS policy_sync_files (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    batch_id TEXT NOT NULL,
+                    target_path TEXT NOT NULL,
+                    client TEXT NOT NULL,
+                    scope TEXT NOT NULL,
+                    existed_before INTEGER NOT NULL DEFAULT 0,
+                    before_content TEXT,
+                    before_sha256 TEXT NOT NULL DEFAULT '',
+                    after_sha256 TEXT NOT NULL DEFAULT '',
+                    status TEXT NOT NULL DEFAULT 'applied',
+                    FOREIGN KEY(batch_id) REFERENCES policy_sync_batches(batch_id)
+                );
+
+                CREATE INDEX IF NOT EXISTS idx_policy_sync_files_batch
+                    ON policy_sync_files(batch_id);
                 """
             )
 
@@ -331,6 +359,91 @@ class UndoLedger:
             out = dict(row)
             out["files"] = [dict(f) for f in files]
             return out
+
+    def record_policy_sync_batch(
+        self,
+        *,
+        batch_id: str,
+        policy_sha256: str,
+        language: str,
+        files: list[dict[str, Any]],
+        note: str = "",
+    ) -> None:
+        now = _utc_now()
+        with self._connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO policy_sync_batches (
+                    batch_id, created_at, updated_at, status, policy_sha256, language, file_count, note
+                ) VALUES (?, ?, ?, 'applied', ?, ?, ?, ?)
+                """,
+                (batch_id, now, now, policy_sha256, language, len(files), note),
+            )
+            conn.executemany(
+                """
+                INSERT INTO policy_sync_files (
+                    batch_id, target_path, client, scope, existed_before,
+                    before_content, before_sha256, after_sha256, status
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'applied')
+                """,
+                [
+                    (
+                        batch_id,
+                        f["target_path"],
+                        f["client"],
+                        f["scope"],
+                        1 if f["existed_before"] else 0,
+                        f["before_content"],
+                        f["before_sha256"],
+                        f["after_sha256"],
+                    )
+                    for f in files
+                ],
+            )
+
+    def list_policy_sync_batches(self, limit: int = 50) -> list[dict[str, Any]]:
+        with self._connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT * FROM policy_sync_batches
+                ORDER BY created_at DESC, rowid DESC
+                LIMIT ?
+                """,
+                (limit,),
+            ).fetchall()
+            return [dict(r) for r in rows]
+
+    def get_policy_sync_batch(self, batch_id: str) -> dict[str, Any] | None:
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM policy_sync_batches WHERE batch_id = ?",
+                (batch_id,),
+            ).fetchone()
+            if row is None:
+                return None
+            files = conn.execute(
+                "SELECT * FROM policy_sync_files WHERE batch_id = ? ORDER BY id ASC",
+                (batch_id,),
+            ).fetchall()
+            out = dict(row)
+            out["files"] = [dict(f) for f in files]
+            return out
+
+    def mark_policy_sync_rolled_back(self, batch_id: str) -> None:
+        now = _utc_now()
+        with self._connect() as conn:
+            conn.execute(
+                """
+                UPDATE policy_sync_batches
+                SET status = 'rolled_back', updated_at = ?
+                WHERE batch_id = ?
+                """,
+                (now, batch_id),
+            )
+            conn.execute(
+                "UPDATE policy_sync_files SET status = 'rolled_back' WHERE batch_id = ?",
+                (batch_id,),
+            )
 
 
 # ---------------------------------------------------------------------------
