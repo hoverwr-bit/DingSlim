@@ -78,7 +78,15 @@ def _link_points_to(link_path: Path, expected_target: Path) -> bool:
     if not is_reparse_or_symlink(link_path):
         return False
     try:
+        if os.path.samefile(link_path, expected_target):
+            return True
+    except OSError:
+        pass
+    try:
         raw_target = os.readlink(link_path)
+        for prefix in ("\\\\?\\", "\\??\\"):
+            if raw_target.startswith(prefix):
+                raw_target = raw_target[len(prefix) :]
         resolved_link = Path(raw_target)
         if not resolved_link.is_absolute():
             resolved_link = (link_path.parent / resolved_link).resolve()

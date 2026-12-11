@@ -527,7 +527,12 @@ def _find_git_ancestor(path: Path) -> Path | None:
 
 
 def _match_volume_for_path(target_path: str, volumes: list[dict[str, Any]]) -> dict[str, Any] | None:
-    norm_t = os.path.abspath(os.path.expanduser(target_path)).replace("\\", "/").lower()
+    raw_norm = os.path.expanduser(target_path).replace("\\", "/")
+    has_posix_mount = any(str(v.get("mount", "")).startswith("/") for v in volumes)
+    if raw_norm.startswith("/") and has_posix_mount:
+        norm_t = raw_norm.lower()
+    else:
+        norm_t = os.path.abspath(os.path.expanduser(target_path)).replace("\\", "/").lower()
     best: dict[str, Any] | None = None
     best_len = -1
     for v in volumes:

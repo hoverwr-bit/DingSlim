@@ -582,7 +582,12 @@ def analyze_cleanup(
 
                     # Safe build/package caches -> Green (don't descend into already-classified cache dir)
                     st = entry.stat(follow_symlinks=False)
-                    if elow in _CACHE_DIR_NAMES or any(frag in eposix_low for frag in _CACHE_PATH_FRAGMENTS):
+                    root_posix_low = root.as_posix().lower()
+                    frag_hit = any(
+                        frag in eposix_low and frag not in root_posix_low
+                        for frag in _CACHE_PATH_FRAGMENTS
+                    )
+                    if elow in _CACHE_DIR_NAMES or frag_hit:
                         sz = _dir_size(epath)
                         _add_item(
                             path=epath,
@@ -789,7 +794,7 @@ def audit_ai_bloat(
             continue
         size_b, sk = _safe_dir_size_no_hydrate(cand, in_cloud=False)
         skipped_placeholders += sk
-        if size_b <= 0:
+        if size_b < 4096:
             continue
         findings.append(
             {
