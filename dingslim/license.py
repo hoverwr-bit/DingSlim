@@ -35,6 +35,7 @@ import json
 import os
 import sys
 import time
+from datetime import date, datetime
 from typing import Any
 
 from . import ed25519
@@ -143,11 +144,15 @@ def parse(key: str, keys: dict[str, Any] | None = None, product: str = PRODUCT_S
 
 def expired(payload: dict[str, Any], now: float | None = None) -> bool:
     expiry = str(payload.get("exp") or "")
-    try:
-        limit = time.mktime((int(expiry[:4]), int(expiry[4:6]), int(expiry[6:8]), 23, 59, 59, 0, 0, -1))
-    except (ValueError, OverflowError):
+    if len(expiry) != 8 or not expiry.isdigit():
         return True
-    return (time.time() if now is None else now) > limit
+    try:
+        exp_date = date(int(expiry[:4]), int(expiry[4:6]), int(expiry[6:8]))
+    except ValueError:
+        return True
+    cur_ts = time.time() if now is None else now
+    cur_date = datetime.fromtimestamp(cur_ts).date()
+    return cur_date > exp_date
 
 
 def default_data_home() -> str:
