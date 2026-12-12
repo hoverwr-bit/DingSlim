@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import re
+import subprocess
 import sys
 import time
 from collections import defaultdict
@@ -736,15 +737,25 @@ def analyze_cleanup(
 
 
 def _safe_dir_size_no_hydrate(target: Path, *, in_cloud: bool = False, max_files: int = 20000) -> tuple[int, int]:
-    """Compute local disk bytes of a directory without hydrating cloud placeholders."""
-    total = 0
+    """Compute local allocated disk bytes of a directory without hydrating cloud placeholders."""
+    alloc_b, _logical_b, skipped = _safe_dir_usage_no_hydrate(target, in_cloud=in_cloud, max_files=max_files)
+    return alloc_b, skipped
+
+
+def _safe_dir_usage_no_hydrate(
+    target: Path, *, in_cloud: bool = False, max_files: int = 20000
+) -> tuple[int, int, int]:
+    """Return (allocated_bytes, logical_bytes, skipped_placeholders) with hardlink inode dedup & sparse awareness."""
+    allocated = 0
+    logical = 0
     skipped_placeholders = 0
+    seen_inodes: set[tuple[int, int]] = set()
     seen = 0
     for r, _dirs, files in os.walk(target, followlinks=False):
         for fn in files:
             seen += 1
             if seen > max_files:
-                return total, skipped_placeholders
+                return allocated, logical, skipped_placeholders
             fp = os.path.join(r, fn)
             try:
                 if os.path.islink(fp):
@@ -753,10 +764,42 @@ def _safe_dir_size_no_hydrate(target: Path, *, in_cloud: bool = False, max_files
                 if is_cloud_placeholder(fp, st, in_cloud_root=in_cloud):
                     skipped_placeholders += 1
                     continue
-                total += st.st_size
+                ino = getattr(st, "st_ino", 0)
+                dev = getattr(st, "st_dev", 0)
+                if ino and getattr(st, "st_nlink", 1) > 1:
+                    key = (dev, ino)
+                    if key in seen_inodes:
+                        continue
+                    seen_inodes.add(key)
+                sz = int(st.st_size)
+                logical += sz
+                blocks = getattr(st, "st_blocks", None)
+                if blocks is not None and blocks > 0:
+                    allocated += min(sz, int(blocks) * 512)
+                else:
+                    allocated += sz
             except OSError:
                 pass
-    return total, skipped_placeholders
+    return allocated, logical, skipped_placeholders
+
+
+def detect_apfs_local_snapshots() -> list[str]:
+    """Read-only check for macOS APFS local Time Machine snapshots that can hide free space."""
+    if sys.platform != "darwin":
+        return []
+    try:
+        proc = subprocess.run(
+            ["tmutil", "listlocalsnapshots", "/"],
+            capture_output=True,
+            text=True,
+            timeout=2.0,
+            check=False,
+        )
+        if proc.returncode != 0:
+            return []
+        return [ln.strip() for ln in proc.stdout.splitlines() if ln.strip().startswith("com.apple.TimeMachine.")]
+    except (OSError, subprocess.SubprocessError):
+        return []
 
 
 def audit_ai_bloat(
@@ -766,13 +809,14 @@ def audit_ai_bloat(
     stale_days: int = 60,
     max_items: int = 50,
 ) -> dict[str, Any]:
-    """Read-only Dry-Run audit of AI-era disk bloat (Ollama/HF/LM Studio/Docker/uv/pip/DerivedData/stale venv)."""
+    """Read-only Dry-Run audit of AI-era disk bloat (sparse-aware physical bytes, macOS/Windows/Linux)."""
     t0 = time.monotonic()
     base_home = Path(home).expanduser() if home is not None else Path.home()
     findings: list[dict[str, Any]] = []
     skipped_placeholders = 0
 
     hotspots: list[tuple[str, str, str, str, str]] = [
+        # Cross-platform AI models & caches
         (".ollama/models", "ai_model_weights", "amber", "migrate_to_external", "Local Ollama LLM weights on boot SSD."),
         (".cache/huggingface/hub", "ai_model_weights", "amber", "migrate_to_external", "HuggingFace model hub cache."),
         (".cache/huggingface/tmp", "ai_cache_tmp", "green", "trash_in_webui", "Temporary HuggingFace download staging."),
@@ -780,30 +824,48 @@ def audit_ai_bloat(
         (".cache/lm-studio", "ai_cache_tmp", "green", "trash_in_webui", "LM Studio cache folder."),
         (".cache/uv", "pkg_cache", "green", "trash_in_webui", "Regenerable uv Python package cache."),
         (".cache/pip", "pkg_cache", "green", "trash_in_webui", "Regenerable pip wheel/http cache."),
+        (".cache/ms-playwright", "browser_cache", "green", "trash_in_webui", "Regenerable Playwright browser binaries."),
+        (".pnpm-store", "pkg_cache", "amber", "trash_in_webui", "Global pnpm content-addressable store (prune via `pnpm store prune`)."),
+        (".npm/_cacache", "pkg_cache", "green", "trash_in_webui", "Regenerable npm package cache."),
+        (".cargo/registry/cache", "pkg_cache", "green", "trash_in_webui", "Regenerable Cargo crate download cache."),
+        # macOS hotspots
         ("Library/Caches/pip", "pkg_cache", "green", "trash_in_webui", "Regenerable macOS pip cache."),
         ("Library/Developer/Xcode/DerivedData", "build_cache", "green", "trash_in_webui", "Regenerable Xcode DerivedData build cache."),
         ("Library/Developer/Xcode/Archives", "cold_archive", "amber", "migrate_to_external", "Historical Xcode build archives."),
         ("Library/Containers/com.docker.docker/Data/vms", "vm_disk_image", "amber", "migrate_to_external", "Docker Desktop VM disk image storage."),
         (".colima", "vm_disk_image", "amber", "migrate_to_external", "Colima container VM disk storage."),
         (".orbstack/data", "vm_disk_image", "amber", "migrate_to_external", "OrbStack container/VM disk storage."),
+        # Windows hotspots
+        ("AppData/Local/pip/cache", "pkg_cache", "green", "trash_in_webui", "Regenerable Windows pip cache."),
+        ("AppData/Local/uv/cache", "pkg_cache", "green", "trash_in_webui", "Regenerable Windows uv cache."),
+        ("AppData/Local/ms-playwright", "browser_cache", "green", "trash_in_webui", "Regenerable Windows Playwright browser binaries."),
+        ("AppData/Roaming/npm-cache", "pkg_cache", "green", "trash_in_webui", "Regenerable Windows npm cache."),
+        ("AppData/Local/Docker/wsl/disk", "vm_disk_image", "amber", "migrate_to_external", "Docker Desktop WSL2 virtual disk image."),
     ]
 
     for rel, category, tier, action, reason in hotspots:
         cand = base_home / rel
         if not cand.exists() or is_reparse_or_symlink(cand):
             continue
-        size_b, sk = _safe_dir_size_no_hydrate(cand, in_cloud=False)
+        alloc_b, logical_b, sk = _safe_dir_usage_no_hydrate(cand, in_cloud=False)
         skipped_placeholders += sk
-        if size_b < 4096:
+        if alloc_b < 4096 and logical_b < 4096:
             continue
+        alloc_mb = round(alloc_b / (1024 * 1024), 1)
+        logical_mb = round(logical_b / (1024 * 1024), 1)
+        note = reason
+        if logical_b > alloc_b * 1.5 and logical_mb >= 100.0:
+            note = f"{reason} (actual on-disk: {alloc_mb} MB; sparse logical cap: {logical_mb} MB)."
         findings.append(
             {
                 "path": os.fspath(cand),
                 "category": category,
                 "tier": tier,
-                "size_mb": round(size_b / (1024 * 1024), 1),
-                "size_bytes": size_b,
-                "reason": reason,
+                "size_mb": alloc_mb,
+                "size_bytes": alloc_b,
+                "logical_mb": logical_mb,
+                "logical_bytes": logical_b,
+                "reason": note,
                 "suggested_action": action,
             }
         )
@@ -890,15 +952,19 @@ def audit_ai_bloat(
     amber_mb = round(sum(x["size_bytes"] for x in trimmed if x["tier"] == "amber") / (1024 * 1024), 1)
     total_mb = round(sum(x["size_bytes"] for x in trimmed) / (1024 * 1024), 1)
 
+    apfs_snapshots = detect_apfs_local_snapshots() if home is None else []
+
     return {
         "dry_run": True,
         "elapsed_ms": int((time.monotonic() - t0) * 1000),
         "skipped_cloud_placeholders": skipped_placeholders,
+        "apfs_local_snapshots": apfs_snapshots,
         "summary": {
             "reclaimable_green_mb": green_mb,
             "review_amber_mb": amber_mb,
             "ai_bloat_mb": total_mb,
             "finding_count": len(trimmed),
+            "apfs_snapshot_count": len(apfs_snapshots),
         },
         "findings": trimmed,
     }

@@ -281,6 +281,15 @@ class DingSlimRequestHandler(BaseHTTPRequestHandler):
                     compiled = compile_policy_markdown(cfg)
                     sync_status = inspect_sync_status(cfg, include_diff=False)
                     sync_batches = self.server.ledger.list_policy_sync_batches(limit=20)
+                    all_targets = [
+                        {
+                            **tgt,
+                            "exists": Path(os.path.expanduser(str(tgt.get("path", "")))).is_file()
+                            if tgt.get("scope") == "global"
+                            else False,
+                        }
+                        for tgt in cfg.get("sync", {}).get("targets", [])
+                    ]
                     self._send_json(
                         HTTPStatus.OK,
                         {
@@ -288,6 +297,7 @@ class DingSlimRequestHandler(BaseHTTPRequestHandler):
                             "policy": cfg,
                             "compiled": compiled,
                             "sync_status": sync_status,
+                            "all_targets": all_targets,
                             "sync_batches": sync_batches,
                             "mcp_snippet": client_mcp_snippet(use_uvx=True),
                         },

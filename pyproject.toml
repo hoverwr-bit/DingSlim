@@ -1,14 +1,15 @@
 [build-system]
-requires = ["setuptools>=61.0"]
+requires = ["setuptools>=77.0.0"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "dingslim"
-version = "0.2.0"
+version = "0.2.1"
 description = "Open-source AI Disk Guardian, Storage Tiering Advisor, 4-in-1 Multi-Agent Policy Sync (CLAUDE.md/AGENTS.md/Cursor/Windsurf/Gemini), Read-Only MCP Guardrail, and SHA-256 Safe Mover with 1-Click Undo."
 readme = "README.md"
 requires-python = ">=3.9"
-license = { text = "MIT" }
+license = "MIT"
+license-files = ["LICENSE"]
 authors = [{ name = "DingKit" }]
 keywords = [
   "disk-guardian",
@@ -25,7 +26,6 @@ keywords = [
 ]
 classifiers = [
   "Development Status :: 4 - Beta",
-  "License :: OSI Approved :: MIT License",
   "Programming Language :: Python :: 3",
   "Programming Language :: Python :: 3.9",
   "Programming Language :: Python :: 3.10",

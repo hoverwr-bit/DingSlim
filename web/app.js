@@ -38,10 +38,18 @@
       rollbackBtn: "Rollback",
       editionPro: "Pro · Licensed",
       editionTeam: "Team · Licensed",
-      licenseTitle: "Plans & Offline License",
-      licenseSubtitle: "Simple · Pro · Team — 100% offline Ed25519 verification (DS2 single-product & DK2 DingKit Bundle), zero telemetry.",
+      licenseTitle: "Open Source & Local Audit",
+      licenseSubtitle: "100% MIT Open Source · Zero Feature Locks · Zero Telemetry · Pure Python 3.9+ Standard Library.",
       refreshLicense: "Refresh Status",
-      btnTeamAudit: "Team Audit Report",
+      btnTeamAudit: "Export Local Audit JSON",
+      ossCardTitle: "All Capabilities Unlocked (MIT License)",
+      ossCardHint: "Every DingSlim capability — AI bloat & cloud-sync audits, 4-in-1 multi-agent policy sync, read-only dingslim mcp, SHA-256 Safe Mover, and 1-Click SQLite Undo Ledger — runs 100% locally with zero paywalls.",
+      projectRootsLabel: "Project Roots for Project-Scoped Rules (one path per line, optional)",
+      feat_ai_bloat_audit: "AI Bloat & Sparse VM Audit",
+      feat_cloud_misplacement_audit: "Cloud-Sync Misplacement & Zero-Hydration Audit",
+      feat_policy_compiler: "4-in-1 Unified Policy Compiler (EN/ZH)",
+      feat_policy_sync: "Multi-Client Non-Destructive Rule Sync",
+      feat_mcp_guardrail: "Read-Only Stdio MCP Guardrail (4 Tools)",
       tierSimpleName: "Simple",
       tierSimpleSub: "Free · MIT Open Source",
       tierSimpleDesc: "Everyday Disk Doctor, exact SHA-256 duplicate detection, Traffic-Light advice, and read-only migration planning.",
@@ -305,6 +313,14 @@
       policyHistoryTitle: "规则同步历史（一键回滚）",
       policyBatchesEmpty: "尚无规则同步记录。每次写盘前都会把原文件快照记入本地 SQLite。",
       rollbackBtn: "一键回滚",
+      ossCardTitle: "全部能力永久开放（MIT 全开源）",
+      ossCardHint: "AI 膨胀与云盘误放体检、4 合 1 多端规则同步、只读 dingslim mcp、SHA-256 安全搬家与 SQLite 一键回滚全部本地免费开放，无任何功能墙。",
+      projectRootsLabel: "项目级规则同步目录（每行一个项目路径，可选）",
+      feat_ai_bloat_audit: "AI 膨胀与稀疏镜像物理体积体检",
+      feat_cloud_misplacement_audit: "云盘误放与防下载水合体检",
+      feat_policy_compiler: "4 合 1 统一治理规范编译器（EN/中文）",
+      feat_policy_sync: "多 AI 客户端标记块零破坏同步",
+      feat_mcp_guardrail: "只读 Stdio MCP 护栏（4 工具）",
     },
   };
 
@@ -482,50 +498,37 @@
     // Enforcement badge
     const enforceBadge = document.getElementById("licenseEnforceBadge");
     if (enforceBadge) {
-      enforceBadge.className = cap.enforced ? "badge info" : "badge neutral";
-      enforceBadge.textContent = cap.enforced ? t("enforceStrict") : t("enforceDev");
+      enforceBadge.className = cap.enforced ? "badge info" : "badge green";
+      enforceBadge.textContent = cap.enforced ? t("enforceStrict") : "MIT · Unrestricted";
     }
 
-    // 3-Level tier cards & feature lists
-    const tierConfigs = [
-      { key: "community", cardId: "tierCardCommunity", badgeId: "tierActiveCommunity", listId: "tierFeaturesCommunity" },
-      { key: "pro", cardId: "tierCardPro", badgeId: "tierActivePro", listId: "tierFeaturesPro" },
-      { key: "team", cardId: "tierCardTeam", badgeId: "tierActiveTeam", listId: "tierFeaturesTeam" },
-    ];
-    tierConfigs.forEach((cfg) => {
-      const card = document.getElementById(cfg.cardId);
-      const badge = document.getElementById(cfg.badgeId);
-      const ul = document.getElementById(cfg.listId);
-      if (card) card.classList.toggle("tier-current", ed === cfg.key);
-      if (badge) badge.classList.toggle("hidden", ed !== cfg.key);
-      if (!ul) return;
-      clearNode(ul);
-      (tiers[cfg.key] || []).forEach((featKey) => {
+    // Open-source unlocked capabilities list
+    const ulAll = document.getElementById("tierFeaturesCommunity");
+    if (ulAll) {
+      clearNode(ulAll);
+      const allKeys = Array.from(new Set([...(cap.features || []), ...DEFAULT_TIERS.community]));
+      allKeys.forEach((featKey) => {
         const unlocked = !cap.enforced || enabledSet.has(featKey);
         const li = el("li", `tier-feat-item ${unlocked ? "tier-feat-unlocked" : "tier-feat-locked"}`);
         li.append(
           el("span", "", t(`feat_${featKey}`)),
           el("span", `tier-feat-mark ${unlocked ? "unlocked" : "locked"}`, unlocked ? t("featIncluded") : t("featLocked"))
         );
-        ul.appendChild(li);
+        ulAll.appendChild(li);
       });
-    });
+    }
 
-    // License metadata KV grid
+    // Open-source metadata KV grid
     const kv = document.getElementById("licenseKvGrid");
     if (kv) {
       clearNode(kv);
-      const lic = cap.license || {};
-      const prefixStr = lic.prefix
-        ? `${lic.prefix}${lic.bundle ? " (DingKit Bundle)" : " (DingSlim)"}`
-        : lic.reason || "no-license";
       const entries = [
-        [t("licKvEdition"), ed.toUpperCase()],
-        [t("licKvMode"), cap.enforced ? t("enforceStrict") : t("enforceDev")],
-        [t("licKvSource"), prefixStr],
-        [t("licKvSub"), lic.sub || "—"],
-        [t("licKvExp"), lic.exp || "—"],
-        [t("licKvSeats"), lic.seats ? String(lic.seats) : "—"],
+        ["License", "MIT Open Source"],
+        ["Runtime", "Pure Python 3.9+ stdlib (0 deps)"],
+        ["MCP Server", "uvx dingslim mcp (4 read-only tools)"],
+        ["GitHub", "github.com/hoverwr-bit/DingSlim"],
+        ["PyPI", "pypi.org/project/dingslim"],
+        ["Telemetry", "0% (Strictly 127.0.0.1 local)"],
       ];
       entries.forEach(([label, val]) => {
         const box = el("div", "kv-box");
@@ -1199,7 +1202,8 @@
     document.getElementById("refreshLedgerBtn").addEventListener("click", loadLedger);
     document.getElementById("editionPill").addEventListener("click", () => switchTab("license"));
     document.getElementById("refreshLicenseBtn").addEventListener("click", loadCapabilities);
-    document.getElementById("licenseForm").addEventListener("submit", activateLicense);
+    const licForm = document.getElementById("licenseForm");
+    if (licForm) licForm.addEventListener("submit", activateLicense);
     document.getElementById("exportTeamAuditBtn").addEventListener("click", loadTeamAuditReport);
     document.getElementById("cancelUndoBtn").addEventListener("click", () => {
       document.getElementById("undoConfirmCard").classList.add("hidden");
@@ -1255,27 +1259,54 @@
     document.getElementById("policyShaBadge").textContent = `sha:${compiled.sha8 || "—"}`;
     document.getElementById("mcpSnippetPre").textContent = JSON.stringify(data.mcp_snippet || {}, null, 2);
 
+    const rootsInput = document.getElementById("policyProjectRootsInput");
+    if (rootsInput) {
+      rootsInput.value = ((pol.sync && pol.sync.project_roots) || []).join("\n");
+    }
+
     const tbody = document.getElementById("policyTargetsBody");
     clearNode(tbody);
-    const targets = syncStatus.targets || [];
-    if (!targets.length) {
+    const statusByKey = new Map();
+    (syncStatus.targets || []).forEach((s) => {
+      statusByKey.set(`${s.client}|${s.scope}|${s.configured_path}`, s);
+    });
+    const allTargets = data.all_targets || (pol.sync && pol.sync.targets) || [];
+    if (!allTargets.length) {
       const tr = document.createElement("tr");
-      const td = el("td", "muted-sm", "No enabled sync targets detected.");
-      td.colSpan = 5;
+      const td = el("td", "muted-sm", "No sync targets configured.");
+      td.colSpan = 6;
       tr.appendChild(td);
       tbody.appendChild(tr);
     } else {
-      targets.forEach((tgt) => {
+      allTargets.forEach((tgt, idx) => {
         const tr = document.createElement("tr");
+        const key = `${tgt.client}|${tgt.scope}|${tgt.path}`;
+        const live = statusByKey.get(key);
+        const tdCb = document.createElement("td");
+        const cb = document.createElement("input");
+        cb.type = "checkbox";
+        cb.checked = Boolean(tgt.enabled);
+        cb.setAttribute("data-target-idx", String(idx));
+        tdCb.appendChild(cb);
+
+        const stLabel = live ? live.status : tgt.enabled ? "NO_PROJECT_ROOT" : "DISABLED";
         const stClass =
-          tgt.status === "IN_SYNC" ? "green" : tgt.status === "OVER_BUDGET" || tgt.status === "CORRUPTED_MARKER" ? "red" : "amber";
+          stLabel === "IN_SYNC"
+            ? "green"
+            : stLabel === "OVER_BUDGET" || stLabel === "CORRUPTED_MARKER"
+            ? "red"
+            : stLabel === "DISABLED"
+            ? "neutral"
+            : "amber";
         const tdSt = document.createElement("td");
-        tdSt.appendChild(el("span", `badge ${stClass}`, tgt.status));
+        tdSt.appendChild(el("span", `badge ${stClass}`, stLabel));
+        const budgetText = live ? `${live.merged_chars}/${live.max_chars}` : `0/${tgt.max_chars || 8000}`;
         tr.append(
+          tdCb,
           el("td", "mono", tgt.client),
           el("td", "", tgt.scope),
-          el("td", "mono path-cell", tgt.resolved_path),
-          el("td", "num mono", `${tgt.merged_chars}/${tgt.max_chars}`),
+          el("td", "mono path-cell", live ? live.resolved_path : tgt.path),
+          el("td", "num mono", budgetText),
           tdSt
         );
         tbody.appendChild(tr);
@@ -1329,6 +1360,22 @@
     updated.modules.workspace_hygiene.enabled = document.getElementById("modWorkspaceHygiene").checked;
     updated.modules.mutation_safety.enabled = document.getElementById("modMutationSafety").checked;
     updated.modules.security_boundary.enabled = document.getElementById("modSecurityBoundary").checked;
+
+    const rootsInput = document.getElementById("policyProjectRootsInput");
+    if (rootsInput && updated.sync) {
+      updated.sync.project_roots = rootsInput.value
+        .split(/\r?\n/)
+        .map((s) => s.trim())
+        .filter(Boolean);
+    }
+    if (updated.sync && Array.isArray(updated.sync.targets)) {
+      document.querySelectorAll('#policyTargetsBody input[type="checkbox"][data-target-idx]').forEach((cb) => {
+        const idx = Number(cb.getAttribute("data-target-idx"));
+        if (Number.isInteger(idx) && updated.sync.targets[idx]) {
+          updated.sync.targets[idx].enabled = cb.checked;
+        }
+      });
+    }
 
     try {
       await apiRequest("/api/policy", { method: "POST", body: { policy: updated } });

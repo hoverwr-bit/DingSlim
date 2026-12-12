@@ -238,6 +238,42 @@ class TestCloudAndAiBloatAudits(unittest.TestCase):
             self.assertIn("ai_model_weights", ai_cats)
             self.assertIn("stale_python_venv", ai_cats)
             self.assertIn("git_bak_sprawl", ai_cats)
+            self.assertIn("apfs_local_snapshots", ai_audit)
+
+    def test_sparse_file_physical_vs_logical_usage(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            fake_home = root / "home"
+            vms = fake_home / "Library" / "Containers" / "com.docker.docker" / "Data" / "vms"
+            vms.mkdir(parents=True)
+            sparse = vms / "Docker.raw"
+            # Create a small file with mocked sparse st_size=500MB vs st_blocks=20480 (10MB physical)
+            sparse.write_bytes(b"0" * 8192)
+            real_lstat = os.lstat
+
+            def _fake_lstat(p, *a, **kw):
+                st = real_lstat(p, *a, **kw)
+                if os.fspath(p).endswith("Docker.raw"):
+                    return types.SimpleNamespace(
+                        st_mode=st.st_mode,
+                        st_size=500 * 1024 * 1024,
+                        st_blocks=20480,  # 10 MiB allocated
+                        st_flags=0,
+                        st_file_attributes=0,
+                        st_ino=st.st_ino,
+                        st_dev=st.st_dev,
+                        st_nlink=1,
+                    )
+                return st
+
+            with mock.patch("os.lstat", side_effect=_fake_lstat):
+                res = scanner.audit_ai_bloat(home=fake_home)
+
+            vm_items = [f for f in res["findings"] if f["category"] == "vm_disk_image"]
+            self.assertEqual(len(vm_items), 1)
+            self.assertAlmostEqual(vm_items[0]["size_mb"], 10.0, delta=0.5)
+            self.assertAlmostEqual(vm_items[0]["logical_mb"], 500.0, delta=0.5)
+            self.assertIn("actual on-disk", vm_items[0]["reason"])
 
 
 class TestRuleSyncCompilerAndRollback(unittest.TestCase):
@@ -428,6 +464,7 @@ class TestReadOnlyMcpAndV2HTTP(unittest.TestCase):
                 self.assertTrue(p_get["ok"])
                 self.assertEqual(p_get["policy"]["schema_version"], "2.0.0")
                 self.assertIn("mcpServers", p_get["mcp_snippet"])
+                self.assertGreaterEqual(len(p_get["all_targets"]), 8)
 
                 snip = req("GET", "/api/mcp/snippet")
                 self.assertTrue(snip["ok"])

@@ -1,7 +1,7 @@
 # yaml-language-server: $schema=https://aka.ms/winget-manifest.singleton.1.6.0.schema.json
 # WinGet singleton manifest template for DingSlim (Windows 10/11 x64 portable ZIP)
 PackageIdentifier: DingKit.DingSlim
-PackageVersion: 0.1.0
+PackageVersion: 0.2.1
 PackageLocale: en-US
 Publisher: DingKit
 PublisherUrl: https://dingkit.dev
@@ -30,9 +30,9 @@ Installers:
     InstallerType: zip
     NestedInstallerType: portable
     NestedInstallerFiles:
-      - RelativeFilePath: DingSlim-0.1.0-win64\dingslim-cli.bat
+      - RelativeFilePath: DingSlim-0.2.1-win64\dingslim-cli.bat
         PortableCommandAlias: dingslim
-    InstallerUrl: https://github.com/dingkit/dingslim/releases/download/v0.1.0/DingSlim-0.1.0-win64-portable.zip
+    InstallerUrl: https://github.com/hoverwr-bit/DingSlim/releases/download/v0.2.1/DingSlim-0.2.1-win64-portable.zip
     InstallerSha256: REPLACE_WITH_RELEASE_ZIP_SHA256_UPPERCASE
 ManifestType: singleton
 ManifestVersion: 1.6.0

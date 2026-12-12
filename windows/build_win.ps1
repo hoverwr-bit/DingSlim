@@ -8,14 +8,14 @@
     `dingslim-cli.bat`), optional bundled embeddable Python directory, or optional PyInstaller build.
 
 .EXAMPLE
-    .\windows\build_win.ps1 -Version 0.1.0
-    .\windows\build_win.ps1 -Version 0.1.0 -UsePyInstaller
-    .\windows\build_win.ps1 -Version 0.1.0 -EmbeddedPythonDir .\vendor\python-3.12-embed-amd64
+    .\windows\build_win.ps1 -Version 0.2.1
+    .\windows\build_win.ps1 -Version 0.2.1 -UsePyInstaller
+    .\windows\build_win.ps1 -Version 0.2.1 -EmbeddedPythonDir .\vendor\python-3.12-embed-amd64
 #>
 
 [CmdletBinding()]
 param(
-    [string]$Version = "0.1.0",
+    [string]$Version = "0.2.1",
     [string]$OutputDir = "dist\windows",
     [int]$DefaultPort = 18875,
     [string]$EmbeddedPythonDir = "",
