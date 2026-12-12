@@ -2,7 +2,7 @@
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "io.github.hoverwr-bit/dingslim",
   "title": "DingSlim",
-  "description": "Open-source local-first AI disk budget guardrail, storage tiering advisor, cloud-sync misplacement auditor, and 4-in-1 multi-agent policy compiler (zero-dependency Python stdlib read-only stdio MCP).",
+  "description": "Open-source AI disk guardrail, storage tiering advisor, multi-agent policy sync & read-only MCP.",
   "version": "0.2.0",
   "repository": {
     "url": "https://github.com/hoverwr-bit/DingSlim",
