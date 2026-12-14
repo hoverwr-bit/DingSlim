@@ -84,19 +84,26 @@ def _render_en_body(policy: dict[str, Any]) -> str:
     ]
 
     if mods.get("disk_policy", {}).get("enabled", True):
-        sections.append(
-            "\n".join(
-                [
-                    "### 1. Disk & Storage Tiering",
-                    f"- Watermarks: WARN >={wm['warn_pct']}%, LIMIT >={wm['limit_pct']}% (no non-essential large writes), STOP >={wm['stop_pct']}% (or <{floor_gb} GiB free on boot drive).",
-                    f"- Before any planned write >={large_label} (models, archives, datasets, builds), call `dingslim_disk_budget` and route bulk data to external SSD/NAS.",
-                    "- Storage tiers:",
-                    "  - **Local SSD**: active Git repos, active SQLite DBs, IDE workspaces.",
-                    "  - **Cloud Sync (Google Drive/iCloud/OneDrive/Dropbox)**: final Office/PDF deliverables & notes ONLY. NEVER place `.git`, `node_modules`, `.venv`, SQLite `-wal/-shm`, VM/Docker images, or LLM weights inside cloud-synced folders.",
-                    "  - **External SSD / NAS**: LLM weights, cold archives, verified backups (remote/NAS is read-only unless explicitly authorized).",
-                ]
-            )
-        )
+        hosts = policy.get("storage_tiers", {}).get("remote_compute", {}).get("hosts") or []
+        host_parts: list[str] = []
+        for h in hosts[:6]:
+            if isinstance(h, dict) and h.get("name"):
+                role = str(h.get("role", "")).strip()
+                host_parts.append(f"{h['name']}({role})" if role else str(h["name"]))
+            elif isinstance(h, str) and h.strip():
+                host_parts.append(h.strip())
+        disk_lines = [
+            "### 1. Disk & Storage Tiering",
+            f"- Watermarks: WARN >={wm['warn_pct']}%, LIMIT >={wm['limit_pct']}% (no non-essential large writes), STOP >={wm['stop_pct']}% (or <{floor_gb} GiB free on boot drive).",
+            f"- Before any planned write >={large_label} (models, archives, datasets, builds), call `dingslim_disk_budget` and route bulk data to external SSD/NAS.",
+            "- Storage tiers:",
+            "  - **Local SSD**: active Git repos, active SQLite DBs, IDE workspaces.",
+            "  - **Cloud Sync (Google Drive/iCloud/OneDrive/Dropbox)**: final Office/PDF deliverables & notes ONLY. NEVER place `.git`, `node_modules`, `.venv`, SQLite `-wal/-shm`, VM/Docker images, or LLM weights inside cloud-synced folders.",
+            "  - **External SSD / NAS**: LLM weights, cold archives, verified backups (remote/NAS is read-only unless explicitly authorized).",
+        ]
+        if host_parts:
+            disk_lines.append(f"- Configured nodes: {', '.join(host_parts)}.")
+        sections.append("\n".join(disk_lines))
 
     if mods.get("workspace_hygiene", {}).get("enabled", True):
         sections.append(
@@ -167,19 +174,26 @@ def _render_zh_body(policy: dict[str, Any]) -> str:
     ]
 
     if mods.get("disk_policy", {}).get("enabled", True):
-        sections.append(
-            "\n".join(
-                [
-                    "### 1. 硬盘水位线与存储分层",
-                    f"- 水位线：{wm['warn_pct']}% 警告 / {wm['limit_pct']}% 禁非必要大写入 / {wm['stop_pct']}% 硬停（且启动盘保留 >={floor_gb} GiB 底线）。",
-                    f"- 单次预计写入 >={large_label}（模型、压缩包、镜像、大导出）前，必须先调 `dingslim_disk_budget` 并优先落位外接盘或算力节点。",
-                    "- 存储分层：",
-                    "  - **本机 SSD**：活跃 Git 仓、运行中 SQLite、IDE 工作区。",
-                    "  - **云同步盘（Google Drive/iCloud/OneDrive/Dropbox）**：仅放 Office/PDF 最终交付物与跨设备文档；严禁存放 `.git`、`node_modules`、`.venv`、SQLite `-wal/-shm`、Docker/VM 镜像与大模型权重。",
-                    "  - **外接盘 / NAS**：大模型权重、冷归档与校验快照（远程/NAS 默认只读，写入需人工明确授权）。",
-                ]
-            )
-        )
+        hosts = policy.get("storage_tiers", {}).get("remote_compute", {}).get("hosts") or []
+        host_parts_zh: list[str] = []
+        for h in hosts[:6]:
+            if isinstance(h, dict) and h.get("name"):
+                role = str(h.get("role", "")).strip()
+                host_parts_zh.append(f"{h['name']}({role})" if role else str(h["name"]))
+            elif isinstance(h, str) and h.strip():
+                host_parts_zh.append(h.strip())
+        disk_lines_zh = [
+            "### 1. 硬盘水位线与存储分层",
+            f"- 水位线：{wm['warn_pct']}% 警告 / {wm['limit_pct']}% 禁非必要大写入 / {wm['stop_pct']}% 硬停（且启动盘保留 >={floor_gb} GiB 底线）。",
+            f"- 单次预计写入 >={large_label}（模型、压缩包、镜像、大导出）前，必须先调 `dingslim_disk_budget` 并优先落位外接盘或算力节点。",
+            "- 存储分层：",
+            "  - **本机 SSD**：活跃 Git 仓、运行中 SQLite、IDE 工作区。",
+            "  - **云同步盘（Google Drive/iCloud/OneDrive/Dropbox）**：仅放 Office/PDF 最终交付物与跨设备文档；严禁存放 `.git`、`node_modules`、`.venv`、SQLite `-wal/-shm`、Docker/VM 镜像与大模型权重。",
+            "  - **外接盘 / NAS**：大模型权重、冷归档与校验快照（远程/NAS 默认只读，写入需人工明确授权）。",
+        ]
+        if host_parts_zh:
+            disk_lines_zh.append(f"- 全网节点分工：{'、'.join(host_parts_zh)}。")
+        sections.append("\n".join(disk_lines_zh))
 
     if mods.get("workspace_hygiene", {}).get("enabled", True):
         sections.append(

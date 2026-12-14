@@ -373,8 +373,12 @@ class TestRuleSyncCompilerAndRollback(unittest.TestCase):
         base_en = rule_sync.compile_policy_markdown(cfg, language="en")
         self.assertNotIn("PARKING_LOT.md", base_en["body"])
 
-        # Enable 5th thin module: must stay ultra-compact (<90 extra tokens)
+        # Enable 5th thin module + remote compute hosts: must stay ultra-compact
         cfg["modules"]["scope_anti_slop"]["enabled"] = True
+        cfg["storage_tiers"]["remote_compute"]["hosts"] = [
+            {"name": "spark", "role": "LLM/bulk/vault"},
+            {"name": "mini", "role": "prod RO"},
+        ]
         ok, errs = policy.validate_policy(cfg)
         self.assertTrue(ok, errs)
 
@@ -383,11 +387,13 @@ class TestRuleSyncCompilerAndRollback(unittest.TestCase):
         self.assertIn("Scope & Anti-Slop Guard", en["body"])
         self.assertIn("PARKING_LOT.md", en["body"])
         self.assertIn("<=500L", en["body"])
-        self.assertLessEqual(en["est_tokens"] - base_en["est_tokens"], 110)
+        self.assertIn("spark(LLM/bulk/vault)", en["body"])
+        self.assertLessEqual(en["est_tokens"] - base_en["est_tokens"], 125)
         self.assertIn("never hardcode MD/data", en["body"])
         self.assertIn("防跑偏与反屎山护栏", zh["body"])
         self.assertIn("PARKING_LOT.md", zh["body"])
         self.assertIn("禁把MD/数据写死进HTML", zh["body"])
+        self.assertIn("spark(LLM/bulk/vault)", zh["body"])
 
         # Reject invalid scope_anti_slop settings
         bad = json.loads(json.dumps(cfg))
