@@ -247,6 +247,11 @@ def build_default_policy(
                 ],
                 "local_first_processing": True,
             },
+            "scope_anti_slop": {
+                "enabled": False,
+                "max_file_lines": 500,
+                "parking_lot_file": "PARKING_LOT.md",
+            },
         },
         "protected_paths": {
             "use_builtin_denylist": True,
@@ -398,6 +403,24 @@ def validate_policy(data: Any) -> tuple[bool, list[str]]:
     for inv in ("dry_run_list_only", "forbid_rm_rf", "require_os_trash", "require_sha256_for_dedup", "require_undo_ledger"):
         if mut.get(inv) is not True:
             errors.append(f"Invariant violated: modules.mutation_safety.{inv} must be true.")
+
+    scope_mod = mods.get("scope_anti_slop")
+    if scope_mod is not None:
+        if not isinstance(scope_mod, dict):
+            errors.append("modules.scope_anti_slop must be an object.")
+        else:
+            mfl = scope_mod.get("max_file_lines", 500)
+            if isinstance(mfl, bool) or not isinstance(mfl, int) or not (100 <= mfl <= 2000):
+                errors.append("modules.scope_anti_slop.max_file_lines must be an integer between 100 and 2000.")
+            plf = scope_mod.get("parking_lot_file", "PARKING_LOT.md")
+            if (
+                not isinstance(plf, str)
+                or not plf.strip()
+                or "/" in plf
+                or "\\" in plf
+                or ".." in plf
+            ):
+                errors.append("modules.scope_anti_slop.parking_lot_file must be a safe single filename.")
 
     prot = data["protected_paths"]
     if prot.get("use_builtin_denylist") is not True:

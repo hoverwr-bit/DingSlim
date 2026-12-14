@@ -33,6 +33,8 @@ class CorruptedMarkerError(RuleSyncError):
 _BEGIN_RE = re.compile(r"<!--\s*DINGSLIM:POLICY:BEGIN(?P<meta>[^>]*)-->")
 _END_RE = re.compile(r"<!--\s*DINGSLIM:POLICY:END\s*-->")
 
+RULE_BLOAT_WARN_TOKENS = 1500
+
 _CLIENT_DEFAULT_MAX_CHARS: dict[str, int] = {
     "windsurf": 5500,
     "claude_code": 8000,
@@ -133,6 +135,21 @@ def _render_en_body(policy: dict[str, Any]) -> str:
             )
         )
 
+    scope_cfg = mods.get("scope_anti_slop", {})
+    if isinstance(scope_cfg, dict) and scope_cfg.get("enabled", False):
+        max_lines = int(scope_cfg.get("max_file_lines", 500))
+        parking = str(scope_cfg.get("parking_lot_file", "PARKING_LOT.md")).strip() or "PARKING_LOT.md"
+        sections.append(
+            "\n".join(
+                [
+                    "### 5. Scope & Anti-Slop Guard",
+                    f"- Off-goal idea? STOP — ask: log to `{parking}`, swap Exit Gate, or 20m spike.",
+                    f"- Config/std-lib before hand-rolling; 1-page spec before big code; files <={max_lines}L, no patches, fresh-session review.",
+                    "- Live UI reads API/DB/files (never hardcode MD/data); keep repos in one workspace, never agent-named folders.",
+                ]
+            )
+        )
+
     return "\n\n".join(sections)
 
 
@@ -197,6 +214,21 @@ def _render_zh_body(policy: dict[str, Any]) -> str:
                     "- 生产服务、共享盘、外发、改权限与付费操作默认只读/拦截，动前必须取得人工明确批准。",
                     "- 坚持本地优先处理，内部敏感资料严禁上传第三方云服务。",
                     "- 写大文件或高危路径操作前，优先调用 `dingslim mcp`（`dingslim_disk_budget` / `dingslim_check_path` / `dingslim_storage_advice` / `dingslim_plan_cleanup`）预检。",
+                ]
+            )
+        )
+
+    scope_cfg = mods.get("scope_anti_slop", {})
+    if isinstance(scope_cfg, dict) and scope_cfg.get("enabled", False):
+        max_lines = int(scope_cfg.get("max_file_lines", 500))
+        parking = str(scope_cfg.get("parking_lot_file", "PARKING_LOT.md")).strip() or "PARKING_LOT.md"
+        sections.append(
+            "\n".join(
+                [
+                    "### 5. 防跑偏与反屎山护栏",
+                    f"- 偏离主线门禁的新想法先停：询问「记入 `{parking}` / 换主线 / 20分钟验证」，禁直接开写。",
+                    f"- 能配标准件不手搓；大改动先交1页契约；单文件<={max_lines}行、修根因不叠补丁、里程碑新会话盲审。",
+                    "- 活前端实时读真源（禁把MD/数据写死进HTML）；代码统一落工作区，禁按Agent名建目录。",
                 ]
             )
         )
@@ -415,6 +447,16 @@ def inspect_sync_status(
             status = "CORRUPTED_MARKER"
             error = str(exc)
 
+        current_tokens = _estimate_tokens(existing_text) if existing_text is not None else 0
+        merged_tokens = _estimate_tokens(merged_text) if merged_text is not None else 0
+        bloat_warning = merged_tokens > RULE_BLOAT_WARN_TOKENS
+        bloat_message = (
+            f"Rule file (~{merged_tokens} tok) exceeds {RULE_BLOAT_WARN_TOKENS}-tok thin-constitution target; "
+            "move details to on-demand skills/MCP to prevent instruction overload."
+            if bloat_warning
+            else ""
+        )
+
         items.append(
             {
                 **tgt,
@@ -422,14 +464,21 @@ def inspect_sync_status(
                 "status": status,
                 "current_chars": len(existing_text) if existing_text is not None else 0,
                 "merged_chars": len(merged_text) if merged_text is not None else 0,
+                "current_est_tokens": current_tokens,
+                "merged_est_tokens": merged_tokens,
+                "bloat_warning": bloat_warning,
+                "bloat_message": bloat_message,
                 "error": error,
                 "diff": diff_text,
             }
         )
 
     counts: dict[str, int] = {}
+    bloat_count = 0
     for it in items:
         counts[it["status"]] = counts.get(it["status"], 0) + 1
+        if it["bloat_warning"]:
+            bloat_count += 1
 
     return {
         "compiled": {
@@ -441,6 +490,8 @@ def inspect_sync_status(
             "lines": compiled["lines"],
             "est_tokens": compiled["est_tokens"],
         },
+        "rule_bloat_warn_tokens": RULE_BLOAT_WARN_TOKENS,
+        "bloat_warning_count": bloat_count,
         "target_count": len(items),
         "status_counts": counts,
         "targets": items,

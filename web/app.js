@@ -18,11 +18,12 @@
       refreshPolicy: "Refresh Policy",
       policyDiffBtn: "Dry-Run Diff",
       policySyncBtn: "Sync Enabled Clients",
-      policyModulesTitle: "4-in-1 Policy Modules & Watermarks",
+      policyModulesTitle: "5-in-1 Policy Modules & Watermarks",
       modDisk: "1. Disk Watermarks & Cloud Tiering",
       modHygiene: "2. Workspace & Writing Hygiene (No .bak sprawl)",
       modMutation: "3. Mutation & SHA-256 Dedup Iron Laws",
       modSecurity: "4. Security & Privacy Boundary",
+      modScope: "5. Anti-Drift & Anti-Slop Guard (~65 tok · Parking Lot)",
       policyLangLabel: "Compiled Language",
       savePolicyBtn: "Save policy.json",
       mcpCardTitle: "Read-Only MCP Guardrail (dingslim mcp)",
@@ -295,11 +296,12 @@
       refreshPolicy: "刷新策略",
       policyDiffBtn: "预览 Diff",
       policySyncBtn: "同步已启用客户端",
-      policyModulesTitle: "4 合 1 治理模块与水位线",
+      policyModulesTitle: "5 合 1 治理模块与水位线",
       modDisk: "1. 硬盘水位线与云盘存储分层",
       modHygiene: "2. 书写与目录规范（禁 .bak 蔓生）",
       modMutation: "3. 删改与 SHA-256 判重铁律",
       modSecurity: "4. 安全与隐私红线",
+      modScope: "5. 防跑偏与反屎山护栏（极薄 ~85 tok · 支线冰柜）",
       policyLangLabel: "规则编译语言",
       savePolicyBtn: "保存 policy.json",
       mcpCardTitle: "只读 MCP 护栏（dingslim mcp）",
@@ -1249,6 +1251,8 @@
     document.getElementById("modWorkspaceHygiene").checked = mods.workspace_hygiene ? mods.workspace_hygiene.enabled !== false : true;
     document.getElementById("modMutationSafety").checked = mods.mutation_safety ? mods.mutation_safety.enabled !== false : true;
     document.getElementById("modSecurityBoundary").checked = mods.security_boundary ? mods.security_boundary.enabled !== false : true;
+    const scopeEl = document.getElementById("modScopeAntiSlop");
+    if (scopeEl) scopeEl.checked = Boolean(mods.scope_anti_slop && mods.scope_anti_slop.enabled === true);
     document.getElementById("policyLangSelect").value = (pol.profile && pol.profile.language) || "en";
     document.getElementById("wmWarnInput").value = wm.warn_pct || 80;
     document.getElementById("wmLimitInput").value = wm.limit_pct || 90;
@@ -1300,7 +1304,14 @@
             : "amber";
         const tdSt = document.createElement("td");
         tdSt.appendChild(el("span", `badge ${stClass}`, stLabel));
-        const budgetText = live ? `${live.merged_chars}/${live.max_chars}` : `0/${tgt.max_chars || 8000}`;
+        if (live && live.bloat_warning) {
+          const bloatBadge = el("span", "badge amber", `BLOAT ~${live.merged_est_tokens}t`);
+          bloatBadge.title = live.bloat_message || "Rule file exceeds 1500-token thin-constitution target";
+          tdSt.append(" ", bloatBadge);
+        }
+        const budgetText = live
+          ? `${live.merged_chars}/${live.max_chars} (~${live.merged_est_tokens || 0}t)`
+          : `0/${tgt.max_chars || 8000}`;
         tr.append(
           tdCb,
           el("td", "mono", tgt.client),
@@ -1360,6 +1371,13 @@
     updated.modules.workspace_hygiene.enabled = document.getElementById("modWorkspaceHygiene").checked;
     updated.modules.mutation_safety.enabled = document.getElementById("modMutationSafety").checked;
     updated.modules.security_boundary.enabled = document.getElementById("modSecurityBoundary").checked;
+    const scopeEl = document.getElementById("modScopeAntiSlop");
+    if (scopeEl) {
+      if (!updated.modules.scope_anti_slop) {
+        updated.modules.scope_anti_slop = { enabled: false, max_file_lines: 500, parking_lot_file: "PARKING_LOT.md" };
+      }
+      updated.modules.scope_anti_slop.enabled = scopeEl.checked;
+    }
 
     const rootsInput = document.getElementById("policyProjectRootsInput");
     if (rootsInput && updated.sync) {

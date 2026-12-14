@@ -24,7 +24,7 @@ from pathlib import Path
 from unittest import mock
 from urllib.request import Request, urlopen
 
-from dingslim import __version__, mcp_server, policy, rule_sync, safety, scanner
+from dingslim import __version__, agent_audit, mcp_server, policy, rule_sync, safety, scanner
 from dingslim.migrator import UndoLedger
 from dingslim.server import create_server
 
@@ -367,6 +367,88 @@ class TestRuleSyncCompilerAndRollback(unittest.TestCase):
             claude_md.write_text("<!-- DINGSLIM:POLICY:BEGIN v=2 -->\nno end marker", encoding="utf-8")
             st_bad = rule_sync.inspect_sync_status(cfg, home=fake_home, include_diff=False)
             self.assertEqual(st_bad["targets"][0]["status"], "CORRUPTED_MARKER")
+
+    def test_scope_anti_slop_thin_module_and_rule_bloat_guard(self) -> None:
+        cfg = policy.build_default_policy(detect_existing_clients=False)
+        base_en = rule_sync.compile_policy_markdown(cfg, language="en")
+        self.assertNotIn("PARKING_LOT.md", base_en["body"])
+
+        # Enable 5th thin module: must stay ultra-compact (<90 extra tokens)
+        cfg["modules"]["scope_anti_slop"]["enabled"] = True
+        ok, errs = policy.validate_policy(cfg)
+        self.assertTrue(ok, errs)
+
+        en = rule_sync.compile_policy_markdown(cfg, language="en")
+        zh = rule_sync.compile_policy_markdown(cfg, language="zh")
+        self.assertIn("Scope & Anti-Slop Guard", en["body"])
+        self.assertIn("PARKING_LOT.md", en["body"])
+        self.assertIn("<=500L", en["body"])
+        self.assertLessEqual(en["est_tokens"] - base_en["est_tokens"], 110)
+        self.assertIn("never hardcode MD/data", en["body"])
+        self.assertIn("防跑偏与反屎山护栏", zh["body"])
+        self.assertIn("PARKING_LOT.md", zh["body"])
+        self.assertIn("禁把MD/数据写死进HTML", zh["body"])
+
+        # Reject invalid scope_anti_slop settings
+        bad = json.loads(json.dumps(cfg))
+        bad["modules"]["scope_anti_slop"]["max_file_lines"] = 20
+        bad["modules"]["scope_anti_slop"]["parking_lot_file"] = "../escape.md"
+        ok_bad, errs_bad = policy.validate_policy(bad)
+        self.assertFalse(ok_bad)
+        self.assertGreaterEqual(len(errs_bad), 2)
+
+        # Rule bloat guard warns when merged rule file exceeds thin-constitution token threshold
+        with tempfile.TemporaryDirectory() as tmp:
+            fake_home = Path(tmp) / "home"
+            claude_md = fake_home / ".claude" / "CLAUDE.md"
+            claude_md.parent.mkdir(parents=True)
+            # ~1600+ tokens of user prose, still under max_chars=12000
+            claude_md.write_text(("Rule line with verbose prose.\n" * 240), encoding="utf-8")
+            cfg["sync"]["targets"] = [
+                {
+                    "client": "claude_code",
+                    "scope": "global",
+                    "enabled": True,
+                    "path": "~/.claude/CLAUDE.md",
+                    "format": "markdown_block",
+                    "max_chars": 12000,
+                }
+            ]
+            st = rule_sync.inspect_sync_status(cfg, home=fake_home, include_diff=False)
+            self.assertEqual(st["bloat_warning_count"], 1)
+            self.assertTrue(st["targets"][0]["bloat_warning"])
+            self.assertGreater(st["targets"][0]["merged_est_tokens"], rule_sync.RULE_BLOAT_WARN_TOKENS)
+            self.assertIn("instruction overload", st["targets"][0]["bloat_message"])
+
+    def test_agent_four_zone_audit_read_only(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            fake_home = Path(tmp)
+            # Zone 1: bloated CLAUDE.md (>1500 tok)
+            claude_md = fake_home / ".claude" / "CLAUDE.md"
+            claude_md.parent.mkdir(parents=True)
+            claude_md.write_text("Verbose instruction line for rule bloat check.\n" * 200, encoding="utf-8")
+            # Zone 2 + Zone 3: aged Antigravity brain session + scratch
+            conv = fake_home / ".gemini" / "antigravity" / "brain" / "conv-old-123"
+            scratch = conv / "scratch"
+            scratch.mkdir(parents=True)
+            sfile = scratch / "temp.bin"
+            sfile.write_bytes(b"a" * 8192)
+            old_ts = time.time() - 90 * 86400
+            os.utime(sfile, (old_ts, old_ts))
+            os.utime(scratch, (old_ts, old_ts))
+            os.utime(conv, (old_ts, old_ts))
+            # Zone 4: Desktop folder named after an agent
+            agy_dir = fake_home / "Desktop" / "AGY ERP任务"
+            agy_dir.mkdir(parents=True)
+            (agy_dir / "note.txt").write_text("hi", encoding="utf-8")
+
+            res = agent_audit.audit_agent_homes(home=fake_home, stale_session_days=60, stale_scratch_days=14)
+            self.assertTrue(res["dry_run"])
+            self.assertEqual(res["rule_bloat_count"], 1)
+            self.assertEqual(res["zones"]["zone1_rules_locked"]["count"], 1)
+            self.assertEqual(res["zones"]["zone2_sessions_cold"]["count"], 1)
+            self.assertEqual(res["zones"]["zone3_scratch_cache"]["count"], 1)
+            self.assertEqual(res["zones"]["zone4_agent_named"]["count"], 1)
 
 
 class TestReadOnlyMcpAndV2HTTP(unittest.TestCase):

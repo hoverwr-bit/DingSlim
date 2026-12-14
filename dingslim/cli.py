@@ -12,6 +12,7 @@ from typing import Sequence
 
 from . import __version__, edition
 from . import license as _license
+from .agent_audit import audit_agent_homes
 from .mcp_server import serve_stdio
 from .migrator import MigrationError, UndoLedger, execute_migration, plan_migration, undo_migration
 from .policy import (
@@ -253,6 +254,28 @@ def _cmd_audit_ai(args: argparse.Namespace) -> int:
     print(f"  Green reclaimable: {s['reclaimable_green_mb']} MB | Amber review: {s['review_amber_mb']} MB | Total: {s['ai_bloat_mb']} MB")
     for f in res["findings"][:20]:
         print(f"  [{f['tier'].upper():<5}] {f['category']:<20} {f['size_mb']:>7.1f} MB  {f['path']}")
+    return 0
+
+
+def _cmd_audit_agents(args: argparse.Namespace) -> int:
+    res = audit_agent_homes(
+        stale_session_days=args.stale_session_days,
+        stale_scratch_days=args.stale_scratch_days,
+    )
+    if args.json:
+        _print_json(res)
+        return 0
+    z = res["zones"]
+    print(f"DingSlim 4-Zone Agent Audit (Dry-Run, {res['elapsed_ms']} ms, rule_bloat={res['rule_bloat_count']})")
+    print(
+        f"  Zone1 Rules(RED): {z['zone1_rules_locked']['count']} ({z['zone1_rules_locked']['size_mb']} MB) | "
+        f"Zone2 Sessions(AMBER): {z['zone2_sessions_cold']['count']} ({z['zone2_sessions_cold']['size_mb']} MB) | "
+        f"Zone3 Scratch(GREEN): {z['zone3_scratch_cache']['count']} ({z['zone3_scratch_cache']['size_mb']} MB) | "
+        f"Zone4 Agent-Named(AMBER): {z['zone4_agent_named']['count']} ({z['zone4_agent_named']['size_mb']} MB)"
+    )
+    for f in res["findings"][:25]:
+        extra = f" (~{f['est_tokens']}t{' BLOAT!' if f.get('bloat_warning') else ''})" if "est_tokens" in f else ""
+        print(f"  [{f['zone']:<19}] [{f['tier'].upper():<5}] {f['size_mb']:>7.1f} MB  {f['path']}{extra}")
     return 0
 
 
@@ -520,6 +543,12 @@ def build_parser() -> argparse.ArgumentParser:
     p_aai.add_argument("--data-dir", default=None)
     p_aai.add_argument("--json", action="store_true")
     p_aai.set_defaults(func=_cmd_audit_ai)
+
+    p_aag = sub.add_parser("audit-agents", help="Dry-Run 4-Zone audit across Antigravity/Gemini/Claude/Codex/Cursor/Windsurf folders")
+    p_aag.add_argument("--stale-session-days", type=int, default=60)
+    p_aag.add_argument("--stale-scratch-days", type=int, default=14)
+    p_aag.add_argument("--json", action="store_true")
+    p_aag.set_defaults(func=_cmd_audit_agents)
 
     # v2: Unified 4-in-1 policy compiler, multi-client sync & guardrails
     p_pol = sub.add_parser("policy", help="Manage ~/.dingslim/policy.json, multi-AI rule sync, and runtime guardrails")
