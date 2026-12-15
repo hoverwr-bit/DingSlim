@@ -157,6 +157,8 @@ def scan_directory(
                         stack.append((entry_path, depth + 1))
                 elif entry.is_file(follow_symlinks=False):
                     st = entry.stat(follow_symlinks=False)
+                    if os.name == "nt" and getattr(st, "st_ino", 0) == 0:
+                        st = os.lstat(entry_path)
                     if is_cloud_placeholder(entry_path, st, in_cloud_root=root_in_cloud):
                         skipped_cloud_placeholders += 1
                         continue
@@ -328,6 +330,8 @@ def find_duplicates(
                         stack.append((epath, depth + 1))
                 elif entry.is_file(follow_symlinks=False):
                     st = entry.stat(follow_symlinks=False)
+                    if os.name == "nt" and getattr(st, "st_ino", 0) == 0:
+                        st = os.lstat(epath)
                     if is_cloud_placeholder(epath, st, in_cloud_root=root_in_cloud):
                         skipped_cloud_placeholders += 1
                         continue
@@ -674,6 +678,8 @@ def analyze_cleanup(
 
                 elif entry.is_file(follow_symlinks=False):
                     st = entry.stat(follow_symlinks=False)
+                    if os.name == "nt" and getattr(st, "st_ino", 0) == 0:
+                        st = os.lstat(epath)
                     if is_cloud_placeholder(epath, st, in_cloud_root=root_in_cloud):
                         skipped_cloud_placeholders += 1
                         continue
