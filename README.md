@@ -7,6 +7,12 @@
 100% **MIT Open Source** · **Zero feature locks** · **Pure Python 3.9+ stdlib (zero third-party dependencies)** · **Zero Electron** · **Zero telemetry**.  
 Part of the [DingKit](https://dingkit.dev) local-first toolkit alongside `DingCode` and `DingWatch`.
 
+<p align="center">
+  <a href="https://dingkit.dev/demo-dingslim.mp4">
+    <img src="https://dingkit.dev/demo-dingslim.gif" alt="DingSlim v0.3.0 22-second demo — AI disk guardrail, 6-client policy sync, and SHA-256 Safe Mover" width="760">
+  </a>
+</p>
+
 ---
 
 ## Why DingSlim v0.3?
