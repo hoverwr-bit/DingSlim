@@ -15,6 +15,14 @@ from . import license as _license
 from .agent_audit import audit_agent_homes
 from .mcp_server import serve_stdio
 from .migrator import MigrationError, UndoLedger, execute_migration, plan_migration, undo_migration
+from .monitor import (
+    audit_migration_links,
+    audit_purgeable_space,
+    compute_disk_delta,
+    generate_offload_env_hints,
+    render_schedule_config,
+    run_watch_check,
+)
 from .policy import (
     advise_storage_tier,
     build_default_policy,
@@ -395,6 +403,100 @@ def _cmd_policy(args: argparse.Namespace) -> int:
     raise ValueError(f"Unknown policy action: {act}")
 
 
+def _cmd_delta(args: argparse.Namespace) -> int:
+    ledger = UndoLedger(args.ledger) if args.ledger else UndoLedger(Path(args.data_dir) / "ledger.sqlite3" if args.data_dir else None)
+    res = compute_disk_delta(
+        args.path,
+        ledger=ledger,
+        record_current=not args.no_record,
+        max_depth=args.max_depth,
+        limit=args.top,
+    )
+    if args.json:
+        _print_json(res)
+        return 0
+    print(f"DingSlim Disk Delta: {res['root']} ({res['elapsed_ms']} ms)")
+    print(f"  {res['message']}")
+    if res["grown"]:
+        print("\nTop Grown Folders:")
+        for g in res["grown"][:15]:
+            print(f"  +{g['delta_mb']:>8.2f} MB  (now {g['current_mb']:>8.2f} MB)  [{g['status']}] {g['rel_path']}")
+    if res["shrunk"]:
+        print("\nTop Shrunk Folders:")
+        for s in res["shrunk"][:10]:
+            print(f"  {s['delta_mb']:>9.2f} MB  (now {s['current_mb']:>8.2f} MB)  {s['rel_path']}")
+    return 0
+
+
+def _cmd_audit_links(args: argparse.Namespace) -> int:
+    ledger = UndoLedger(args.ledger) if args.ledger else UndoLedger(Path(args.data_dir) / "ledger.sqlite3" if args.data_dir else None)
+    res = audit_migration_links(ledger=ledger, extra_paths=args.path or None)
+    if args.json:
+        _print_json(res)
+        return 0
+    s = res["summary"]
+    print(f"DingSlim External Link Doctor (Dry-Run, {res['elapsed_ms']} ms)")
+    print(f"  Total links: {s['total_links']} | Healthy: {s['healthy_count']} | Broken: {s['broken_count']}")
+    for lnk in res["links"]:
+        print(f"  [{lnk['status'].upper():<12}] {lnk['path']} -> {lnk['target']}")
+        if lnk["status"] != "healthy":
+            print(f"                 Hint: {lnk['hint']}")
+    return 0 if s["broken_count"] == 0 else 2
+
+
+def _cmd_audit_purgeable(args: argparse.Namespace) -> int:
+    res = audit_purgeable_space()
+    if args.json:
+        _print_json(res)
+        return 0
+    s = res["summary"]
+    print(f"DingSlim Purgeable / Ghost Space Audit ({res['platform']}, {res['elapsed_ms']} ms)")
+    print(f"  Items: {s['item_count']} | Visible footprint: {s['total_mb']} MB")
+    for it in res["items"]:
+        print(f"  [{it['tier'].upper():<5}] {it['size_mb']:>8.1f} MB  {it['id']}  ({it['path']})")
+        print(f"         Reason: {it['reason']}")
+        print(f"         Safe Cmd: {it['safe_command']}")
+    return 0
+
+
+def _cmd_watch(args: argparse.Namespace) -> int:
+    if args.print_schedule:
+        sched = render_schedule_config(interval_hours=args.interval_hours)
+        if args.json:
+            _print_json(sched)
+            return 0
+        print(f"DingSlim Watch Schedule Templates (every {sched['interval_hours']}h):")
+        print(f"\n# macOS launchd ({sched['macos_launchd_path']}):\n{sched['macos_launchd_plist']}")
+        print(f"\n# Windows Task Scheduler:\n{sched['windows_schtasks_cmd']}")
+        print(f"\n# Linux cron:\n{sched['linux_cron_line']}")
+        return 0
+
+    ledger = UndoLedger(args.ledger) if args.ledger else UndoLedger(Path(args.data_dir) / "ledger.sqlite3" if args.data_dir else None)
+    cfg = load_policy(policy_path=args.policy, data_dir=args.data_dir)
+    res = run_watch_check(policy=cfg, data_dir=args.data_dir, ledger=ledger, notify=args.notify)
+    if args.json:
+        _print_json(res)
+        return 0 if res["overall_status"] == "OK" and res["broken_links_count"] == 0 else 2
+    print(
+        f"DingSlim Watch [{res['overall_status']}] @ {res['checked_at']} | "
+        f"Alerts: {res['alert_count']} | Broken links: {res['broken_links_count']}"
+    )
+    for v in res["volumes"]:
+        print(f"  [{v['status']:<5}] {v['mount']:<20} {v['used_pct']:>5.1f}% used ({v['free_mb']:.1f} MiB free)")
+    return 0 if res["overall_status"] == "OK" and res["broken_links_count"] == 0 else 2
+
+
+def _cmd_offload_env(args: argparse.Namespace) -> int:
+    res = generate_offload_env_hints(args.dest_root)
+    if args.json:
+        _print_json(res)
+        return 0
+    print(res["posix_shell"])
+    print()
+    print(res["powershell"])
+    return 0
+
+
 def _cmd_serve(args: argparse.Namespace) -> int:
     srv = None
     last_err: OSError | None = None
@@ -617,6 +719,43 @@ def build_parser() -> argparse.ArgumentParser:
     p_padv.add_argument("--data-dir", default=None)
     p_padv.add_argument("--json", action="store_true")
     p_padv.set_defaults(func=_cmd_policy)
+
+    # v0.3: Disk Delta Snapshots, Broken-Link Doctor, Purgeable Space, Watch & Offload Env
+    p_delta = sub.add_parser("delta", help="Compare folder physical usage against previous SQLite snapshot ('who ate my disk?')")
+    p_delta.add_argument("path", help="Directory path to track/compare")
+    p_delta.add_argument("--max-depth", type=int, default=5)
+    p_delta.add_argument("--top", type=int, default=20)
+    p_delta.add_argument("--no-record", action="store_true", help="Read-only compare without saving a new baseline snapshot")
+    p_delta.add_argument("--data-dir", default=None)
+    p_delta.add_argument("--ledger", default=None)
+    p_delta.add_argument("--json", action="store_true")
+    p_delta.set_defaults(func=_cmd_delta)
+
+    p_alinks = sub.add_parser("audit-links", help="Check migrated symlinks/NTFS junctions and AI offload paths for broken targets")
+    p_alinks.add_argument("--path", action="append", default=[], help="Extra link path(s) to check")
+    p_alinks.add_argument("--data-dir", default=None)
+    p_alinks.add_argument("--ledger", default=None)
+    p_alinks.add_argument("--json", action="store_true")
+    p_alinks.set_defaults(func=_cmd_audit_links)
+
+    p_apurg = sub.add_parser("audit-purgeable", help="Read-only audit of OS ghost/purgeable space (APFS snapshots, Simulators, WSL2 vhdx)")
+    p_apurg.add_argument("--json", action="store_true")
+    p_apurg.set_defaults(func=_cmd_audit_purgeable)
+
+    p_watch = sub.add_parser("watch", help="Fast watermark & broken-link check, or print launchd/schtasks/cron schedule templates")
+    p_watch.add_argument("--notify", action="store_true", help="Send native OS notification if any watermark or link alert triggers")
+    p_watch.add_argument("--print-schedule", action="store_true", help="Print read-only launchd / schtasks / cron schedule templates")
+    p_watch.add_argument("--interval-hours", type=int, default=6)
+    p_watch.add_argument("--policy", default=None)
+    p_watch.add_argument("--data-dir", default=None)
+    p_watch.add_argument("--ledger", default=None)
+    p_watch.add_argument("--json", action="store_true")
+    p_watch.set_defaults(func=_cmd_watch)
+
+    p_off = sub.add_parser("offload-env", help="Generate POSIX & PowerShell env vars to route Ollama/HF/uv/pip/pnpm/Playwright off boot SSD")
+    p_off.add_argument("dest_root", help="External drive base path (e.g. /Volumes/FastSSD/AI or D:\\AI)")
+    p_off.add_argument("--json", action="store_true")
+    p_off.set_defaults(func=_cmd_offload_env)
 
     return parser
 

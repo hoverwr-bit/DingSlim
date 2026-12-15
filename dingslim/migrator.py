@@ -233,6 +233,32 @@ class UndoLedger:
 
                 CREATE INDEX IF NOT EXISTS idx_policy_sync_files_batch
                     ON policy_sync_files(batch_id);
+
+                CREATE TABLE IF NOT EXISTS disk_snapshots (
+                    snapshot_id TEXT PRIMARY KEY,
+                    created_at TEXT NOT NULL,
+                    root_path TEXT NOT NULL,
+                    total_bytes INTEGER NOT NULL DEFAULT 0,
+                    logical_bytes INTEGER NOT NULL DEFAULT 0,
+                    scanned_files INTEGER NOT NULL DEFAULT 0,
+                    scanned_dirs INTEGER NOT NULL DEFAULT 0
+                );
+
+                CREATE TABLE IF NOT EXISTS disk_snapshot_entries (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    snapshot_id TEXT NOT NULL,
+                    rel_path TEXT NOT NULL,
+                    abs_path TEXT NOT NULL,
+                    size_bytes INTEGER NOT NULL DEFAULT 0,
+                    file_count INTEGER NOT NULL DEFAULT 0,
+                    FOREIGN KEY(snapshot_id) REFERENCES disk_snapshots(snapshot_id)
+                );
+
+                CREATE INDEX IF NOT EXISTS idx_disk_snapshots_root_time
+                    ON disk_snapshots(root_path, created_at DESC);
+
+                CREATE INDEX IF NOT EXISTS idx_disk_snapshot_entries_sid
+                    ON disk_snapshot_entries(snapshot_id);
                 """
             )
 
@@ -452,6 +478,94 @@ class UndoLedger:
                 "UPDATE policy_sync_files SET status = 'rolled_back' WHERE batch_id = ?",
                 (batch_id,),
             )
+
+    def record_disk_snapshot(
+        self,
+        *,
+        snapshot_id: str,
+        root_path: str,
+        total_bytes: int,
+        logical_bytes: int,
+        scanned_files: int,
+        scanned_dirs: int,
+        folders: list[dict[str, Any]],
+    ) -> dict[str, Any]:
+        now = _utc_now()
+        norm_root = os.path.abspath(os.path.expanduser(root_path))
+        with self._connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO disk_snapshots (
+                    snapshot_id, created_at, root_path, total_bytes, logical_bytes, scanned_files, scanned_dirs
+                ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                """,
+                (snapshot_id, now, norm_root, int(total_bytes), int(logical_bytes), int(scanned_files), int(scanned_dirs)),
+            )
+            conn.executemany(
+                """
+                INSERT INTO disk_snapshot_entries (
+                    snapshot_id, rel_path, abs_path, size_bytes, file_count
+                ) VALUES (?, ?, ?, ?, ?)
+                """,
+                [
+                    (
+                        snapshot_id,
+                        str(f.get("rel_path", "")),
+                        str(f.get("path", "")),
+                        int(f.get("size_bytes", 0)),
+                        int(f.get("file_count", 0)),
+                    )
+                    for f in folders[:100]
+                ],
+            )
+        return {
+            "snapshot_id": snapshot_id,
+            "created_at": now,
+            "root_path": norm_root,
+            "total_bytes": int(total_bytes),
+            "logical_bytes": int(logical_bytes),
+            "folder_entries": min(len(folders), 100),
+        }
+
+    def list_disk_snapshots(self, root_path: str | None = None, *, limit: int = 20) -> list[dict[str, Any]]:
+        with self._connect() as conn:
+            if root_path:
+                norm_root = os.path.abspath(os.path.expanduser(root_path))
+                rows = conn.execute(
+                    """
+                    SELECT * FROM disk_snapshots
+                    WHERE root_path = ?
+                    ORDER BY created_at DESC, rowid DESC
+                    LIMIT ?
+                    """,
+                    (norm_root, limit),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    """
+                    SELECT * FROM disk_snapshots
+                    ORDER BY created_at DESC, rowid DESC
+                    LIMIT ?
+                    """,
+                    (limit,),
+                ).fetchall()
+            return [dict(r) for r in rows]
+
+    def get_disk_snapshot(self, snapshot_id: str) -> dict[str, Any] | None:
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM disk_snapshots WHERE snapshot_id = ?",
+                (snapshot_id,),
+            ).fetchone()
+            if row is None:
+                return None
+            entries = conn.execute(
+                "SELECT * FROM disk_snapshot_entries WHERE snapshot_id = ? ORDER BY size_bytes DESC",
+                (snapshot_id,),
+            ).fetchall()
+            out = dict(row)
+            out["entries"] = [dict(e) for e in entries]
+            return out
 
 
 # ---------------------------------------------------------------------------

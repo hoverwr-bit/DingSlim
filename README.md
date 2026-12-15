@@ -9,7 +9,7 @@ Part of the [DingKit](https://dingkit.dev) local-first toolkit alongside `DingCo
 
 ---
 
-## Why DingSlim v0.2?
+## Why DingSlim v0.3?
 
 Modern AI coding workflows break local storage in 4 predictable ways:
 1. **Silent AI Disk Exhaustion**: Ollama / HuggingFace / LM Studio weights, Docker/Colima/OrbStack VMs, stale `.venv` / `node_modules` / `DerivedData`, and agent-generated `.bak-*` sprawl quietly fill 256–512 GB SSDs overnight.
@@ -60,15 +60,29 @@ python3 -m dingslim policy sync --apply
 python3 -m dingslim policy rollback <batch_id>
 ```
 
-### 3. AI Bloat, Cloud-Sync Audit & Local Web UI
+### 3. AI Bloat, Cloud-Sync Audit, Disk Delta & Local Web UI
 
 ```bash
 # Dry-Run audit for .git / SQLite WAL / node_modules inside Google Drive, iCloud, OneDrive, Dropbox
 # Automatically skips dataless cloud placeholders (macOS SF_DATALESS & Windows RECALL_ON_DATA_ACCESS)
 python3 -m dingslim audit-cloud
 
-# Dry-Run audit for Ollama/HF/LM Studio/Docker/uv/pip/DerivedData/stale .venv/.bak sprawl
+# Dry-Run audit for sparse VM images (actual physical blocks), Ollama/HF/LM Studio/uv/npm/Playwright/stale .venv
 python3 -m dingslim audit-ai
+
+# "Who ate my disk?" — compare physical folder growth against previous SQLite snapshot
+python3 -m dingslim delta ~/Projects
+
+# Check external-SSD migrated symlinks/junctions for broken targets & generate native offload env vars
+python3 -m dingslim audit-links
+python3 -m dingslim offload-env /Volumes/FastSSD/AI
+
+# Read-only OS ghost/purgeable space audit (APFS snapshots, Simulators, iOS backups, WSL2 ext4.vhdx)
+python3 -m dingslim audit-purgeable
+
+# Fast (<0.5s) watermark + broken-link watch, or render launchd / schtasks / cron schedule templates
+python3 -m dingslim watch --notify
+python3 -m dingslim watch --print-schedule
 
 # Start the strictly local 127.0.0.1 Web UI (Simple/Expert + EN/中文)
 python3 -m dingslim serve --port 8765 --open

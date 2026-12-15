@@ -21,6 +21,15 @@ from . import license as _license
 from .mcp_server import TOOLS as MCP_TOOLS
 from .mcp_server import client_mcp_snippet
 from .migrator import MigrationError, UndoLedger, VerificationError, execute_migration, plan_migration, undo_migration
+from .monitor import (
+    audit_migration_links,
+    audit_purgeable_space,
+    compute_disk_delta,
+    generate_offload_env_hints,
+    load_watch_state,
+    render_schedule_config,
+    run_watch_check,
+)
 from .policy import (
     advise_storage_tier,
     evaluate_disk_budget,
@@ -314,6 +323,11 @@ class DingSlimRequestHandler(BaseHTTPRequestHandler):
                         },
                     )
                     return
+                if path == "/api/watch/status":
+                    cached = load_watch_state(data_dir=data_dir_str)
+                    sched = render_schedule_config()
+                    self._send_json(HTTPStatus.OK, {"ok": True, "watch": cached, "schedule": sched})
+                    return
                 self._send_json(HTTPStatus.NOT_FOUND, {"ok": False, "error": f"Unknown endpoint: {path}"})
                 return
             except edition.EditionError as exc:
@@ -399,9 +413,15 @@ class DingSlimRequestHandler(BaseHTTPRequestHandler):
                     max_depth=max(1, min(max_depth, 20)),
                     max_entries=max(100, min(max_entries, 200000)),
                 )
+                delta_res = compute_disk_delta(
+                    target,
+                    ledger=self.server.ledger,
+                    current_scan=scan_res,
+                    record_current=True,
+                )
                 self._send_json(
                     HTTPStatus.OK,
-                    {"ok": True, "scan": scan_res, "duplicates": dup_res, "cleanup": cleanup_res},
+                    {"ok": True, "scan": scan_res, "duplicates": dup_res, "cleanup": cleanup_res, "delta": delta_res},
                 )
                 return
 
@@ -567,6 +587,43 @@ class DingSlimRequestHandler(BaseHTTPRequestHandler):
                 size_mb = float(body.get("size_mb", 0.0))
                 res = advise_storage_tier(category, size_mb, policy=cfg)
                 self._send_json(HTTPStatus.OK, {"ok": True, "advice": res})
+                return
+
+            if path == "/api/audit/delta":
+                target = str(body.get("path") or Path.home()).strip()
+                record_current = bool(body.get("record_current", True))
+                max_depth = max(1, min(int(body.get("max_depth", 5)), 12))
+                res = compute_disk_delta(
+                    target,
+                    ledger=self.server.ledger,
+                    record_current=record_current,
+                    max_depth=max_depth,
+                )
+                self._send_json(HTTPStatus.OK, {"ok": True, "delta": res})
+                return
+
+            if path == "/api/audit/links":
+                extra = body.get("extra_paths") if isinstance(body.get("extra_paths"), list) else None
+                res = audit_migration_links(ledger=self.server.ledger, extra_paths=extra)
+                self._send_json(HTTPStatus.OK, {"ok": True, "audit": res})
+                return
+
+            if path == "/api/audit/purgeable":
+                res = audit_purgeable_space()
+                self._send_json(HTTPStatus.OK, {"ok": True, "audit": res})
+                return
+
+            if path == "/api/watch/check":
+                cfg = load_policy(data_dir=data_dir_str)
+                notify = bool(body.get("notify", False))
+                res = run_watch_check(policy=cfg, data_dir=data_dir_str, ledger=self.server.ledger, notify=notify)
+                self._send_json(HTTPStatus.OK, {"ok": True, "watch": res})
+                return
+
+            if path == "/api/offload-env":
+                dest_root = str(body.get("dest_root") or "").strip()
+                res = generate_offload_env_hints(dest_root)
+                self._send_json(HTTPStatus.OK, {"ok": True, "offload": res})
                 return
 
             self._send_json(HTTPStatus.NOT_FOUND, {"ok": False, "error": f"Unknown endpoint: {path}"})

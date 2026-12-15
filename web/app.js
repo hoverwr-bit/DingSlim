@@ -33,6 +33,9 @@
       cloudAuditTitle: "Cloud-Sync Misplacement & AI Bloat Audit (Dry-Run · Zero Hydration)",
       runCloudAuditBtn: "Audit Cloud Drives",
       runAiAuditBtn: "Audit AI Bloat",
+      runPurgeableAuditBtn: "Purgeable Space",
+      runLinksAuditBtn: "Broken Links",
+      runDeltaAuditBtn: "Disk Delta",
       v2AuditEmpty: "Run a read-only Cloud-Sync or AI Bloat audit to spot .git/SQLite WAL in cloud drives, Ollama/HF weights, stale .venv, and .bak sprawl.",
       policyHistoryTitle: "Policy Sync History (1-Click Rollback)",
       policyBatchesEmpty: "No policy sync batches yet. Every sync snapshots target files to SQLite before writing.",
@@ -311,6 +314,9 @@
       cloudAuditTitle: "云盘误放与 AI 膨胀体检（只读 Dry-Run · 零水合）",
       runCloudAuditBtn: "巡检云同步盘",
       runAiAuditBtn: "巡检 AI 膨胀",
+      runPurgeableAuditBtn: "幽灵空间",
+      runLinksAuditBtn: "外置断链",
+      runDeltaAuditBtn: "增量归因",
       v2AuditEmpty: "点击上方按钮执行只读体检，发现云盘内 .git/SQLite WAL、Ollama/HF 模型、孤儿 .venv 与 .bak 副本。",
       policyHistoryTitle: "规则同步历史（一键回滚）",
       policyBatchesEmpty: "尚无规则同步记录。每次写盘前都会把原文件快照记入本地 SQLite。",
@@ -1228,6 +1234,12 @@
     if (cloudAuditBtn) cloudAuditBtn.addEventListener("click", runCloudAudit);
     const aiAuditBtn = document.getElementById("runAiAuditBtn");
     if (aiAuditBtn) aiAuditBtn.addEventListener("click", runAiAudit);
+    const purAuditBtn = document.getElementById("runPurgeableAuditBtn");
+    if (purAuditBtn) purAuditBtn.addEventListener("click", runPurgeableAudit);
+    const linksAuditBtn = document.getElementById("runLinksAuditBtn");
+    if (linksAuditBtn) linksAuditBtn.addEventListener("click", runLinksAudit);
+    const deltaAuditBtn = document.getElementById("runDeltaAuditBtn");
+    if (deltaAuditBtn) deltaAuditBtn.addEventListener("click", runDeltaAudit);
   }
 
   async function loadPolicyPanel() {
@@ -1504,9 +1516,71 @@
     try {
       const data = await apiRequest("/api/audit/ai", { method: "POST", body: {} });
       const a = data.audit || {};
-      const msg = `AI bloat audit complete: ${(a.summary && a.summary.finding_count) || 0} item(s), ${(a.summary && a.summary.ai_bloat_mb) || 0} MB total.`;
+      const msg = `AI bloat audit complete: ${(a.summary && a.summary.finding_count) || 0} item(s), ${(a.summary && a.summary.ai_bloat_mb) || 0} MB actual on-disk.`;
       renderV2AuditFindings(a.findings || [], msg);
       showBanner("info", msg);
+    } catch (err) {
+      showBanner("err", err.message);
+    }
+  }
+
+  async function runPurgeableAudit() {
+    hideBanner();
+    try {
+      const data = await apiRequest("/api/audit/purgeable", { method: "POST", body: {} });
+      const a = data.audit || {};
+      const mapped = (a.items || []).map((it) => ({
+        tier: it.tier || "amber",
+        category: it.category || "purgeable",
+        path: it.path || "",
+        size_mb: it.size_mb || 0,
+        reason: `${it.reason || ""} · Cmd: ${it.safe_command || ""}`,
+      }));
+      const msg = `Purgeable / ghost space audit: ${mapped.length} item(s), ${(a.summary && a.summary.total_mb) || 0} MB.`;
+      renderV2AuditFindings(mapped, msg);
+      showBanner("info", msg);
+    } catch (err) {
+      showBanner("err", err.message);
+    }
+  }
+
+  async function runLinksAudit() {
+    hideBanner();
+    try {
+      const data = await apiRequest("/api/audit/links", { method: "POST", body: {} });
+      const a = data.audit || {};
+      const mapped = (a.links || []).map((lnk) => ({
+        tier: lnk.tier || "amber",
+        category: lnk.status || "link",
+        path: `${lnk.path} -> ${lnk.target}`,
+        size_mb: 0,
+        reason: lnk.hint || "",
+      }));
+      const s = a.summary || {};
+      const msg = `External link doctor: ${s.total_links || 0} checked (${s.healthy_count || 0} healthy, ${s.broken_count || 0} broken).`;
+      renderV2AuditFindings(mapped, msg);
+      showBanner(s.broken_count ? "warn" : "ok", msg);
+    } catch (err) {
+      showBanner("err", err.message);
+    }
+  }
+
+  async function runDeltaAudit() {
+    hideBanner();
+    try {
+      const scanInput = document.getElementById("scanPathInput");
+      const target = (scanInput && scanInput.value.trim()) || "";
+      const data = await apiRequest("/api/audit/delta", { method: "POST", body: { path: target, record_current: true } });
+      const d = data.delta || {};
+      const mapped = (d.grown || []).map((g) => ({
+        tier: g.delta_mb >= 100 ? "amber" : "green",
+        category: `delta_${g.status}`,
+        path: g.path,
+        size_mb: g.delta_mb,
+        reason: `Grew +${g.delta_mb} MB (now ${g.current_mb} MB).`,
+      }));
+      renderV2AuditFindings(mapped, d.message || "Disk delta updated.");
+      showBanner("info", d.message || "Disk delta updated.");
     } catch (err) {
       showBanner("err", err.message);
     }

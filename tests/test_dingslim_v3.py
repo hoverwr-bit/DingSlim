@@ -1,0 +1,191 @@
+"""Unit & integration tests for DingSlim v0.3 advanced disk management features:
+- Hardlink inode deduplication in scan_directory & find_duplicates
+- SQLite Disk Delta Snapshots ("who ate my disk?")
+- External Link Doctor (healthy vs broken symlink) & Native Offload Env Hints
+- Cross-platform Purgeable / Ghost Space read-only audit (macOS & Windows fixtures)
+- Low-overhead Watermark Watch, schedule templates, MCP v0.3 scopes & HTTP API
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import tempfile
+import threading
+import unittest
+from pathlib import Path
+from urllib.request import Request, urlopen
+
+from dingslim import mcp_server, monitor, policy, scanner
+from dingslim.migrator import UndoLedger
+from dingslim.server import create_server
+
+
+class TestHardlinkDedupAndDiskDelta(unittest.TestCase):
+    def test_hardlink_inode_dedup_in_scanner_and_duplicates(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            orig = root / "orig.bin"
+            orig.write_bytes(b"A" * 4096)
+
+            hardlink_copy = root / "hardlink_copy.bin"
+            try:
+                os.link(orig, hardlink_copy)
+            except OSError:
+                self.skipTest("Filesystem does not support hardlinks")
+
+            # Add one real independent duplicate of orig
+            real_dup = root / "real_dup.bin"
+            real_dup.write_bytes(b"A" * 4096)
+
+            scan = scanner.scan_directory(root)
+            self.assertEqual(scan["skipped_hardlinks"], 1)
+            # Only 2 physical files (orig + real_dup = 8192 bytes), NOT 3 (12288)
+            self.assertEqual(scan["total_bytes"], 8192)
+
+            dup = scanner.find_duplicates(root, min_size_bytes=1024)
+            self.assertEqual(dup["skipped_hardlinks"], 1)
+            self.assertEqual(dup["stage_stats"]["confirmed_groups"], 1)
+            self.assertEqual(dup["groups"][0]["count"], 2)
+
+    def test_disk_delta_snapshot_growth_attribution(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "work"
+            (root / "stable").mkdir(parents=True)
+            (root / "stable" / "a.bin").write_bytes(b"1" * 8192)
+            (root / "growing").mkdir()
+            (root / "growing" / "b.bin").write_bytes(b"2" * 8192)
+            ledger = UndoLedger(Path(tmp) / "ledger.sqlite3")
+
+            # 1st run captures baseline
+            d1 = monitor.compute_disk_delta(root, ledger=ledger, record_current=True)
+            self.assertFalse(d1["has_baseline"])
+            self.assertIsNotNone(d1["current_snapshot"])
+
+            # Grow existing folder and create a brand-new heavy folder
+            (root / "growing" / "more.bin").write_bytes(b"3" * (256 * 1024))
+            (root / "new_cache").mkdir()
+            (root / "new_cache" / "blob.bin").write_bytes(b"4" * (512 * 1024))
+
+            d2 = monitor.compute_disk_delta(root, ledger=ledger, record_current=True)
+            self.assertTrue(d2["has_baseline"])
+            self.assertGreater(d2["total_delta_bytes"], 700 * 1024)
+            grown_rels = [g["rel_path"] for g in d2["grown"]]
+            self.assertEqual(grown_rels[0], "new_cache")
+            self.assertIn("growing", grown_rels)
+
+
+class TestBrokenLinksOffloadPurgeableAndWatch(unittest.TestCase):
+    def test_audit_migration_links_and_offload_env(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            target_ok = root / "ext_ok"
+            target_ok.mkdir()
+            good_link = root / "good_link"
+            bad_link = root / "bad_link"
+            try:
+                os.symlink(target_ok, good_link, target_is_directory=True)
+                os.symlink(root / "unmounted_ssd" / "models", bad_link, target_is_directory=True)
+            except OSError:
+                self.skipTest("Symlink creation requires elevated privileges on this host")
+
+            res = monitor.audit_migration_links(extra_paths=[os.fspath(good_link), os.fspath(bad_link)], home=root)
+            self.assertEqual(res["summary"]["total_links"], 2)
+            self.assertEqual(res["summary"]["healthy_count"], 1)
+            self.assertEqual(res["summary"]["broken_count"], 1)
+            by_path = {x["path"]: x for x in res["links"]}
+            self.assertEqual(by_path[os.fspath(good_link)]["status"], "healthy")
+            self.assertEqual(by_path[os.fspath(bad_link)]["status"], "broken_link")
+
+            env_posix = monitor.generate_offload_env_hints("/Volumes/FastSSD/AI", platform_name="darwin")
+            self.assertIn("OLLAMA_MODELS", env_posix["variables"])
+            self.assertIn('export HF_HOME="/Volumes/FastSSD/AI/huggingface"', env_posix["posix_shell"])
+
+            env_win = monitor.generate_offload_env_hints("D:\\AI", platform_name="win32")
+            self.assertIn("D:\\AI\\ollama-models", env_win["powershell"])
+
+    def test_purgeable_space_audit_macos_and_windows_fixtures(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            # macOS fixture
+            mac_home = Path(tmp) / "mac_home"
+            ios_bak = mac_home / "Library" / "Application Support" / "MobileSync" / "Backup"
+            ios_bak.mkdir(parents=True)
+            (ios_bak / "backup.bin").write_bytes(b"X" * (2 * 1024 * 1024))
+            res_mac = monitor.audit_purgeable_space(home=mac_home, platform_name="darwin")
+            self.assertEqual(res_mac["summary"]["item_count"], 1)
+            self.assertEqual(res_mac["items"][0]["id"], "ios_device_backups")
+
+            # Windows fixture
+            win_home = Path(tmp) / "win_home"
+            vhdx_dir = win_home / "AppData" / "Local" / "Packages" / "CanonicalGroup.Ubuntu" / "LocalState"
+            vhdx_dir.mkdir(parents=True)
+            (vhdx_dir / "ext4.vhdx").write_bytes(b"W" * (12 * 1024 * 1024))
+            res_win = monitor.audit_purgeable_space(home=win_home, platform_name="win32")
+            self.assertEqual(res_win["summary"]["item_count"], 1)
+            self.assertIn("wsl --manage", res_win["items"][0]["safe_command"])
+
+    def test_watch_check_schedule_mcp_scopes_and_v3_http(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg = policy.build_default_policy(detect_existing_clients=False)
+            gib = 1024 ** 3
+            vols = [
+                {
+                    "mount": "/",
+                    "label": "System SSD",
+                    "total_bytes": 256 * gib,
+                    "used_bytes": 240 * gib,  # 93.8% -> LIMIT/STOP
+                    "free_bytes": 16 * gib,
+                    "used_pct": 93.8,
+                    "is_system": True,
+                }
+            ]
+            wstate = monitor.run_watch_check(policy=cfg, data_dir=tmp, volumes=vols, notify=False, persist=True)
+            self.assertEqual(wstate["overall_status"], "LIMIT")
+            self.assertEqual(wstate["alert_count"], 1)
+            self.assertTrue((Path(tmp) / "watch_state.json").is_file())
+
+            sched = monitor.render_schedule_config(interval_hours=6)
+            self.assertIn("dev.dingkit.dingslim.watch", sched["macos_launchd_plist"])
+            self.assertIn("schtasks", sched["windows_schtasks_cmd"])
+
+            # Verify MCP schema remains ultra-compact (<3200 bytes) with v0.3 scopes
+            compact = json.dumps(mcp_server.TOOLS, separators=(",", ":"))
+            self.assertLess(len(compact), 3200)
+
+            res_pur = mcp_server.call_tool("dingslim_plan_cleanup", {"scope": "purgeable_space"}, data_dir=tmp)
+            self.assertTrue(res_pur["dry_run"])
+            res_lnk = mcp_server.call_tool("dingslim_plan_cleanup", {"scope": "broken_links"}, data_dir=tmp)
+            self.assertTrue(res_lnk["dry_run"])
+            res_bud = mcp_server.call_tool("dingslim_disk_budget", {"path": tmp, "planned_write_mb": 10}, data_dir=tmp)
+            self.assertIn("watch_context", res_bud)
+
+            # Verify v0.3 HTTP API endpoints
+            srv = create_server(host="127.0.0.1", port=0, data_dir=tmp, token="v3-csrf")
+            port = srv.server_address[1]
+            th = threading.Thread(target=srv.serve_forever, daemon=True)
+            th.start()
+            try:
+                base = f"http://127.0.0.1:{port}"
+                hdrs = {"X-DingSlim-Token": "v3-csrf", "Content-Type": "application/json"}
+
+                def req(method: str, path: str, body: dict | None = None) -> dict:
+                    data = json.dumps(body).encode("utf-8") if body is not None else None
+                    r = Request(base + path, data=data, headers=hdrs, method=method)
+                    with urlopen(r, timeout=5) as resp:
+                        return json.loads(resp.read().decode("utf-8"))
+
+                self.assertTrue(req("POST", "/api/audit/delta", {"path": tmp})["ok"])
+                self.assertTrue(req("POST", "/api/audit/links", {})["ok"])
+                self.assertTrue(req("POST", "/api/audit/purgeable", {})["ok"])
+                self.assertTrue(req("POST", "/api/watch/check", {"notify": False})["ok"])
+                self.assertTrue(req("GET", "/api/watch/status")["ok"])
+                off = req("POST", "/api/offload-env", {"dest_root": "/Volumes/T7/AI"})
+                self.assertTrue(off["ok"])
+                self.assertIn("OLLAMA_MODELS", off["offload"]["variables"])
+            finally:
+                srv.shutdown()
+                srv.server_close()
+
+
+if __name__ == "__main__":
+    unittest.main()

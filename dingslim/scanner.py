@@ -104,16 +104,20 @@ def scan_directory(
 
     large_threshold = max(1, large_file_mb) * 1024 * 1024
     folder_sizes: dict[str, int] = defaultdict(int)
+    folder_logical_sizes: dict[str, int] = defaultdict(int)
     folder_counts: dict[str, int] = defaultdict(int)
     ext_bytes: dict[str, int] = defaultdict(int)
     ext_counts: dict[str, int] = defaultdict(int)
     all_files: list[dict[str, Any]] = []
     seen_dirs: list[str] = [os.fspath(root)]
+    seen_inodes: set[tuple[int, int]] = set()
 
     scanned_files = 0
     scanned_dirs = 0
     total_bytes = 0
+    logical_bytes = 0
     skipped_symlinks = 0
+    skipped_hardlinks = 0
     skipped_cloud_placeholders = 0
     skipped_errors = 0
     truncated = False
@@ -123,6 +127,7 @@ def scan_directory(
     stack: list[tuple[str, int]] = [(os.fspath(root), 0)]
     root_str = os.fspath(root)
     folder_sizes[root_str] = 0
+    folder_logical_sizes[root_str] = 0
     folder_counts[root_str] = 0
 
     while stack:
@@ -155,9 +160,25 @@ def scan_directory(
                     if is_cloud_placeholder(entry_path, st, in_cloud_root=root_in_cloud):
                         skipped_cloud_placeholders += 1
                         continue
-                    size = st.st_size
+                    ino = getattr(st, "st_ino", 0)
+                    dev = getattr(st, "st_dev", 0)
+                    is_dup_hardlink = False
+                    if ino and getattr(st, "st_nlink", 1) > 1:
+                        inode_key = (dev, ino)
+                        if inode_key in seen_inodes:
+                            is_dup_hardlink = True
+                            skipped_hardlinks += 1
+                        else:
+                            seen_inodes.add(inode_key)
+
+                    logical_size = int(st.st_size)
+                    blocks = getattr(st, "st_blocks", None)
+                    alloc_size = min(logical_size, int(blocks) * 512) if (blocks is not None and blocks > 0) else logical_size
+                    size = 0 if is_dup_hardlink else alloc_size
                     scanned_files += 1
                     total_bytes += size
+                    if not is_dup_hardlink:
+                        logical_bytes += logical_size
 
                     ext = Path(entry.name).suffix.lower() or "(no ext)"
                     ext_bytes[ext] += size
@@ -167,6 +188,8 @@ def scan_directory(
                     cur = current_dir
                     while True:
                         folder_sizes[cur] += size
+                        if not is_dup_hardlink:
+                            folder_logical_sizes[cur] += logical_size
                         folder_counts[cur] += 1
                         if cur == root_str:
                             break
@@ -181,6 +204,8 @@ def scan_directory(
                             "rel_path": _rel_posix(Path(entry_path), root),
                             "name": entry.name,
                             "size_bytes": size,
+                            "logical_bytes": logical_size,
+                            "is_sparse": logical_size > alloc_size * 1.5 and logical_size >= 1024 * 1024,
                             "mtime": int(st.st_mtime),
                             "ext": ext,
                         }
@@ -203,6 +228,7 @@ def scan_directory(
                 "path": dpath,
                 "rel_path": _rel_posix(Path(dpath), root),
                 "size_bytes": folder_sizes.get(dpath, 0),
+                "logical_bytes": folder_logical_sizes.get(dpath, 0),
                 "file_count": folder_counts.get(dpath, 0),
                 "protected": prot,
                 "protected_reason": prot_reason,
@@ -236,9 +262,11 @@ def scan_directory(
         "scanned_files": scanned_files,
         "scanned_dirs": scanned_dirs,
         "total_bytes": total_bytes,
+        "logical_bytes": logical_bytes,
         "large_file_threshold_bytes": large_threshold,
         "large_files_count": large_over_threshold,
         "skipped_symlinks": skipped_symlinks,
+        "skipped_hardlinks": skipped_hardlinks,
         "skipped_cloud_placeholders": skipped_cloud_placeholders,
         "skipped_errors": skipped_errors,
         "truncated": truncated,
@@ -266,7 +294,9 @@ def find_duplicates(
         raise NotADirectoryError(f"Duplicate scan root is not a directory: {root}")
 
     by_size: dict[int, list[dict[str, Any]]] = defaultdict(list)
+    seen_inodes: set[tuple[int, int]] = set()
     total_files_scanned = 0
+    skipped_hardlinks = 0
     skipped_cloud_placeholders = 0
     skipped_errors = 0
     truncated = False
@@ -301,6 +331,14 @@ def find_duplicates(
                     if is_cloud_placeholder(epath, st, in_cloud_root=root_in_cloud):
                         skipped_cloud_placeholders += 1
                         continue
+                    ino = getattr(st, "st_ino", 0)
+                    dev = getattr(st, "st_dev", 0)
+                    if ino and getattr(st, "st_nlink", 1) > 1:
+                        inode_key = (dev, ino)
+                        if inode_key in seen_inodes:
+                            skipped_hardlinks += 1
+                            continue
+                        seen_inodes.add(inode_key)
                     total_files_scanned += 1
                     if st.st_size < min_size_bytes:
                         continue
@@ -399,6 +437,7 @@ def find_duplicates(
         "root": os.fspath(root),
         "min_size_bytes": min_size_bytes,
         "truncated": truncated,
+        "skipped_hardlinks": skipped_hardlinks,
         "skipped_cloud_placeholders": skipped_cloud_placeholders,
         "skipped_errors": skipped_errors,
         "elapsed_ms": elapsed_ms,

@@ -20,6 +20,13 @@ from pathlib import Path
 from typing import Any, TextIO
 
 from . import __version__
+from .migrator import UndoLedger
+from .monitor import (
+    audit_migration_links,
+    audit_purgeable_space,
+    compute_disk_delta,
+    load_watch_state,
+)
 from .policy import (
     advise_storage_tier,
     default_data_dir,
@@ -144,13 +151,21 @@ TOOLS: list[dict[str, Any]] = [
             "properties": {
                 "scope": {
                     "type": "string",
-                    "enum": ["quick_ai_bloat", "cloud_misplacements", "path_audit", "full_summary"],
+                    "enum": [
+                        "quick_ai_bloat",
+                        "cloud_misplacements",
+                        "purgeable_space",
+                        "broken_links",
+                        "disk_delta",
+                        "path_audit",
+                        "full_summary",
+                    ],
                     "default": "quick_ai_bloat",
                     "description": "Audit mode.",
                 },
                 "root_path": {
                     "type": "string",
-                    "description": "Optional directory to audit (required when scope='path_audit').",
+                    "description": "Directory path (required for path_audit or disk_delta).",
                 },
                 "max_items": {
                     "type": "integer",
@@ -187,12 +202,19 @@ def _append_audit_log(
         pass
 
 
-def _run_plan_cleanup(arguments: dict[str, Any], policy: dict[str, Any]) -> dict[str, Any]:
+def _run_plan_cleanup(
+    arguments: dict[str, Any],
+    policy: dict[str, Any],
+    *,
+    data_dir: str | os.PathLike[str] | None = None,
+) -> dict[str, Any]:
     scope = str(arguments.get("scope") or "quick_ai_bloat").strip().lower()
     max_cap = int(policy.get("mcp", {}).get("max_cleanup_scan_items", 100))
     max_items = max(5, min(int(arguments.get("max_items", 30)), max_cap))
     root_path = str(arguments.get("root_path") or "").strip()
     stale_days = int(policy.get("modules", {}).get("disk_policy", {}).get("stale_cache_days", 60))
+    ledger_path = default_data_dir(data_dir) / "ledger.sqlite3"
+    ledger = UndoLedger(ledger_path) if ledger_path.is_file() else None
 
     findings: list[dict[str, Any]] = []
     skipped_placeholders = 0
@@ -234,6 +256,49 @@ def _run_plan_cleanup(arguments: dict[str, Any], policy: dict[str, Any]) -> dict
                 "suggested_action": f["suggested_action"],
             }
             for f in res["findings"]
+        ]
+    elif scope == "purgeable_space":
+        res = audit_purgeable_space()
+        amber_mb = float(res["summary"]["total_mb"])
+        findings = [
+            {
+                "path": it["path"],
+                "category": it["category"],
+                "tier": it["tier"],
+                "size_mb": it["size_mb"],
+                "reason": f"{it['reason']} Safe command: {it['safe_command']}",
+                "suggested_action": "keep_protected",
+            }
+            for it in res["items"][:max_items]
+        ]
+    elif scope == "broken_links":
+        res = audit_migration_links(ledger=ledger)
+        findings = [
+            {
+                "path": lnk["path"],
+                "category": lnk["status"],
+                "tier": lnk["tier"],
+                "size_mb": 0.0,
+                "reason": lnk["hint"],
+                "suggested_action": "keep_protected" if lnk["status"] == "healthy" else "migrate_to_external",
+            }
+            for lnk in res["links"][:max_items]
+        ]
+    elif scope == "disk_delta":
+        target_dir = root_path or os.fspath(Path.home())
+        active_ledger = ledger if ledger is not None else UndoLedger(ledger_path)
+        res = compute_disk_delta(target_dir, ledger=active_ledger, record_current=False, limit=max_items)
+        ai_bloat_mb = float(res["total_delta_mb"])
+        findings = [
+            {
+                "path": g["path"],
+                "category": f"delta_{g['status']}",
+                "tier": "amber" if g["delta_mb"] >= 100 else "green",
+                "size_mb": g["delta_mb"],
+                "reason": f"Grew by +{g['delta_mb']} MB (now {g['current_mb']} MB).",
+                "suggested_action": "migrate_to_external",
+            }
+            for g in res["grown"][:max_items]
         ]
     elif scope == "path_audit":
         if not root_path:
@@ -311,6 +376,13 @@ def call_tool(
             float(args.get("planned_write_mb", 0.0)),
             policy=policy,
         )
+        ws = load_watch_state(data_dir=data_dir)
+        if ws and (ws.get("broken_links_count", 0) > 0 or ws.get("alert_count", 0) > 0):
+            result["watch_context"] = {
+                "checked_at": ws.get("checked_at", ""),
+                "overall_status": ws.get("overall_status", "OK"),
+                "broken_links_count": ws.get("broken_links_count", 0),
+            }
         summary = f"{result['status']}/{result['verdict']} ({result['projected_used_pct']}%)"
     elif name == "dingslim_check_path":
         result = evaluate_path_action(
@@ -327,7 +399,7 @@ def call_tool(
         )
         summary = f"tier={result['recommended_tier']}"
     elif name == "dingslim_plan_cleanup":
-        result = _run_plan_cleanup(args, policy)
+        result = _run_plan_cleanup(args, policy, data_dir=data_dir)
         summary = f"scope={result['scope']} findings={len(result['findings'])}"
     else:
         raise KeyError(f"Unknown DingSlim MCP tool: {name}")
