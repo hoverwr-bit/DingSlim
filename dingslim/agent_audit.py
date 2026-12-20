@@ -75,6 +75,7 @@ def _file_bytes(path: Path) -> tuple[int, float]:
 def audit_agent_homes(
     *,
     home: str | os.PathLike[str] | None = None,
+    cwd: str | os.PathLike[str] | None = None,
     stale_session_days: int = 60,
     stale_scratch_days: int = 14,
     large_session_mb: float = 50.0,
@@ -127,8 +128,23 @@ def audit_agent_homes(
         ("gemini_cli", base / ".gemini" / "GEMINI.md"),
         ("windsurf", base / ".codeium" / "windsurf" / "memories" / "global_rules.md"),
     ]
+    if cwd is not None:
+        cwd_path = Path(cwd).expanduser()
+        rule_candidates.extend(
+            [
+                ("claude_code", cwd_path / "CLAUDE.md"),
+                ("codex", cwd_path / "AGENTS.md"),
+                ("gemini_cli", cwd_path / "GEMINI.md"),
+                ("cursor", cwd_path / ".cursorrules"),
+            ]
+        )
+    seen_rules: set[str] = set()
     for agent, rpath in rule_candidates:
         if rpath.is_file() and not rpath.is_symlink():
+            norm_rule = os.path.abspath(os.fspath(rpath))
+            if norm_rule in seen_rules:
+                continue
+            seen_rules.add(norm_rule)
             sz, _ = _file_bytes(rpath)
             try:
                 txt = rpath.read_text(encoding="utf-8", errors="replace")

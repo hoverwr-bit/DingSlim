@@ -2,26 +2,36 @@
 
 # DingSlim
 
-**Open-Source AI Disk Guardian, Storage Tiering Advisor, 4-in-1 Multi-Agent Policy Sync, Read-Only MCP Guardrail, and SHA-256 Safe Mover with 1-Click Undo Ledger.**
+**Your AI coding agents are silently hoarding 10+ GB on your SSD and bloating `CLAUDE.md` / `AGENTS.md` past 1,500 tokens. Run one read-only command to see both in 1 second:**
 
-100% **MIT Open Source** · **Zero feature locks** · **Pure Python 3.9+ stdlib (zero third-party dependencies)** · **Zero Electron** · **Zero telemetry**.  
-Part of the [DingKit](https://dingkit.dev) local-first toolkit alongside `DingCode` and `DingWatch`.
+```bash
+uvx dingslim audit-agents
+```
+
+<p align="center">
+  <img src="docs/health-card.png" alt="DingSlim terminal AI Agent Health Card showing bloated AGENTS.md tokens, boot SSD usage, hidden Docker/Ollama/agent scratch footprint, and reclaimable space" width="760">
+</p>
+
+> Want to post your card without exposing personal Desktop folder names? Add `--redact`: `uvx dingslim audit-agents --redact`
+
+**100% MIT Open Source** · **Zero feature locks** · **Pure Python 3.9+ stdlib (zero dependencies)** · **Zero Electron** · **Zero telemetry**.  
+Part of the [DingKit](https://dingkit.dev) local-first toolkit alongside [DingCode](https://github.com/hoverwr-bit/DingCode) and [DingWatch](https://github.com/hoverwr-bit/DingWatch).
 
 <p align="center">
   <a href="https://dingkit.dev/demo-dingslim.mp4">
-    <img src="https://dingkit.dev/demo-dingslim.gif" alt="DingSlim v0.3.0 22-second demo — AI disk guardrail, 6-client policy sync, and SHA-256 Safe Mover" width="760">
+    <img src="https://dingkit.dev/demo-dingslim.gif" alt="DingSlim 22-second demo — AI disk guardrail, 6-client policy sync, and SHA-256 Safe Mover" width="760">
   </a>
 </p>
 
 ---
 
-## Why DingSlim v0.3?
+## Why DingSlim?
 
-Modern AI coding workflows break local storage in 4 predictable ways:
-1. **Silent AI Disk Exhaustion**: Ollama / HuggingFace / LM Studio weights, Docker/Colima/OrbStack VMs, stale `.venv` / `node_modules` / `DerivedData`, and agent-generated `.bak-*` sprawl quietly fill 256–512 GB SSDs overnight.
-2. **Cloud-Sync Corruption Traps**: Placing `.git/`, SQLite `-wal/-shm`, `node_modules/`, or LLM weights inside Google Drive / iCloud Drive / OneDrive causes `SQLITE_CORRUPT`, Git ref corruption, and `fileproviderd` CPU spin-loops.
-3. **Fragmented Multi-Agent Rules**: Maintaining separate rules across Claude Code (`CLAUDE.md`), OpenAI Codex (`AGENTS.md`), Cursor (`.cursor/rules/*.mdc`), Windsurf (`.windsurf/rules/*.md`), Gemini CLI (`GEMINI.md`), and Antigravity causes drift.
-4. **Prompt-Only Rules Get Ignored**: Paper guidelines need a deterministic, ultra-compact **read-only MCP guardrail** (`dingslim mcp`) for pre-flight checks.
+AI coding workflows quietly break local storage and agent reliability in 4 ways:
+1. **Silent AI Disk Exhaustion**: Ollama / HuggingFace / LM Studio weights, Docker/Colima/OrbStack VMs, agent scratch/browser sandboxes, stale `.venv` / `node_modules`, and `.bak-*` sprawl quietly eat 256–512 GB SSDs overnight.
+2. **Rule File Overload (`>1,500` tokens)**: Bloated `CLAUDE.md` / `AGENTS.md` files cause instruction overload and silent rule drift across Claude Code, Codex, Cursor, Windsurf, Gemini CLI, and Antigravity.
+3. **Cloud-Sync Corruption Traps**: `.git/`, SQLite `-wal/-shm`, `node_modules/`, or `.gguf` weights inside Google Drive / iCloud / OneDrive trigger `SQLITE_CORRUPT`, Git ref corruption, and `fileproviderd` CPU spin-loops.
+4. **Prompt-Only Rules Get Ignored**: Paper guidelines need a deterministic, strictly **read-only MCP guardrail** (`uvx dingslim mcp`, <800 tokens total schema) for pre-flight checks.
 
 ---
 

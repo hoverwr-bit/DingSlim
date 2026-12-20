@@ -13,6 +13,7 @@ from typing import Sequence
 from . import __version__, edition
 from . import license as _license
 from .agent_audit import audit_agent_homes
+from .health_card import render_health_card, should_use_color
 from .mcp_server import serve_stdio
 from .migrator import MigrationError, UndoLedger, execute_migration, plan_migration, undo_migration
 from .monitor import (
@@ -39,7 +40,7 @@ from .rule_sync import (
     rollback_policy_sync,
     sync_policies,
 )
-from .safety import SafetyError
+from .safety import SafetyError, list_volumes
 from .scanner import (
     analyze_cleanup,
     audit_ai_bloat,
@@ -266,24 +267,50 @@ def _cmd_audit_ai(args: argparse.Namespace) -> int:
 
 
 def _cmd_audit_agents(args: argparse.Namespace) -> int:
+    cwd_path = None if getattr(args, "no_cwd", False) else Path.cwd()
     res = audit_agent_homes(
+        cwd=cwd_path,
         stale_session_days=args.stale_session_days,
         stale_scratch_days=args.stale_scratch_days,
     )
+    ai_bloat = None if getattr(args, "no_bloat", False) else audit_ai_bloat(workspace_roots=[])
+    volumes = list_volumes()
     if args.json:
-        _print_json(res)
+        payload = dict(res)
+        if ai_bloat is not None:
+            payload["ai_bloat"] = ai_bloat
+        payload["volumes"] = volumes
+        _print_json(payload)
         return 0
-    z = res["zones"]
-    print(f"DingSlim 4-Zone Agent Audit (Dry-Run, {res['elapsed_ms']} ms, rule_bloat={res['rule_bloat_count']})")
-    print(
-        f"  Zone1 Rules(RED): {z['zone1_rules_locked']['count']} ({z['zone1_rules_locked']['size_mb']} MB) | "
-        f"Zone2 Sessions(AMBER): {z['zone2_sessions_cold']['count']} ({z['zone2_sessions_cold']['size_mb']} MB) | "
-        f"Zone3 Scratch(GREEN): {z['zone3_scratch_cache']['count']} ({z['zone3_scratch_cache']['size_mb']} MB) | "
-        f"Zone4 Agent-Named(AMBER): {z['zone4_agent_named']['count']} ({z['zone4_agent_named']['size_mb']} MB)"
+    if getattr(args, "plain", False):
+        z = res["zones"]
+        print(f"DingSlim 4-Zone Agent Audit (Dry-Run, {res['elapsed_ms']} ms, rule_bloat={res['rule_bloat_count']})")
+        print(
+            f"  Zone1 Rules(RED): {z['zone1_rules_locked']['count']} ({z['zone1_rules_locked']['size_mb']} MB) | "
+            f"Zone2 Sessions(AMBER): {z['zone2_sessions_cold']['count']} ({z['zone2_sessions_cold']['size_mb']} MB) | "
+            f"Zone3 Scratch(GREEN): {z['zone3_scratch_cache']['count']} ({z['zone3_scratch_cache']['size_mb']} MB) | "
+            f"Zone4 Agent-Named(AMBER): {z['zone4_agent_named']['count']} ({z['zone4_agent_named']['size_mb']} MB)"
+        )
+        for f in res["findings"][:25]:
+            extra = f" (~{f['est_tokens']}t{' BLOAT!' if f.get('bloat_warning') else ''})" if "est_tokens" in f else ""
+            print(f"  [{f['zone']:<19}] [{f['tier'].upper():<5}] {f['size_mb']:>7.1f} MB  {f['path']}{extra}")
+        return 0
+
+    force_color: bool | None = None
+    if getattr(args, "no_color", False):
+        force_color = False
+    elif getattr(args, "color", False):
+        force_color = True
+    use_color = should_use_color(sys.stdout, force=force_color)
+    card = render_health_card(
+        res,
+        ai_bloat,
+        volumes=volumes,
+        cwd=cwd_path,
+        color=use_color,
+        redact=bool(getattr(args, "redact", False)),
     )
-    for f in res["findings"][:25]:
-        extra = f" (~{f['est_tokens']}t{' BLOAT!' if f.get('bloat_warning') else ''})" if "est_tokens" in f else ""
-        print(f"  [{f['zone']:<19}] [{f['tier'].upper():<5}] {f['size_mb']:>7.1f} MB  {f['path']}{extra}")
+    print(card)
     return 0
 
 
@@ -646,9 +673,15 @@ def build_parser() -> argparse.ArgumentParser:
     p_aai.add_argument("--json", action="store_true")
     p_aai.set_defaults(func=_cmd_audit_ai)
 
-    p_aag = sub.add_parser("audit-agents", help="Dry-Run 4-Zone audit across Antigravity/Gemini/Claude/Codex/Cursor/Windsurf folders")
+    p_aag = sub.add_parser("audit-agents", help="Shareable terminal Health Card: CLAUDE.md/AGENTS.md bloat + hidden AI disk footprint")
     p_aag.add_argument("--stale-session-days", type=int, default=60)
     p_aag.add_argument("--stale-scratch-days", type=int, default=14)
+    p_aag.add_argument("--no-bloat", action="store_true", help="Skip AI model/cache disk bloat scan")
+    p_aag.add_argument("--no-cwd", action="store_true", help="Skip current-directory CLAUDE.md/AGENTS.md scan")
+    p_aag.add_argument("--redact", action="store_true", help="Redact personal Desktop/session folder names for public screenshots")
+    p_aag.add_argument("--color", action="store_true", help="Force ANSI traffic-light colors even when piped")
+    p_aag.add_argument("--no-color", action="store_true", help="Disable ANSI colors")
+    p_aag.add_argument("--plain", action="store_true", help="Print legacy line-by-line audit output")
     p_aag.add_argument("--json", action="store_true")
     p_aag.set_defaults(func=_cmd_audit_agents)
 

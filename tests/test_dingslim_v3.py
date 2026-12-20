@@ -16,7 +16,7 @@ import unittest
 from pathlib import Path
 from urllib.request import Request, urlopen
 
-from dingslim import mcp_server, monitor, policy, scanner
+from dingslim import agent_audit, health_card, mcp_server, monitor, policy, scanner
 from dingslim.migrator import UndoLedger
 from dingslim.server import create_server
 
@@ -185,6 +185,49 @@ class TestBrokenLinksOffloadPurgeableAndWatch(unittest.TestCase):
             finally:
                 srv.shutdown()
                 srv.server_close()
+
+    def test_terminal_health_card_alignment_dedup_and_redaction(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            fake_home = Path(tmp) / "home"
+            proj = Path(tmp) / "project"
+            (fake_home / ".codex").mkdir(parents=True)
+            (fake_home / ".codex" / "AGENTS.md").write_text("Verbose rule line.\n" * 450, encoding="utf-8")
+            proj.mkdir()
+            (proj / "CLAUDE.md").write_text("# Thin Project Rules\nKeep diffs small.\n", encoding="utf-8")
+            (fake_home / "Desktop" / "AGY ClientSecret").mkdir(parents=True)
+            (fake_home / "Desktop" / "AGY ClientSecret" / "doc.bin").write_bytes(b"A" * (2 * 1024 * 1024))
+            (fake_home / ".ollama" / "models").mkdir(parents=True)
+            (fake_home / ".ollama" / "models" / "m.bin").write_bytes(b"B" * (4 * 1024 * 1024))
+
+            ag = agent_audit.audit_agent_homes(home=fake_home, cwd=proj)
+            ai = scanner.audit_ai_bloat(home=fake_home, workspace_roots=[])
+            vols = [
+                {
+                    "mount": "/",
+                    "label": "Boot SSD",
+                    "total_bytes": 500 * (1024 ** 3),
+                    "used_bytes": 420 * (1024 ** 3),
+                    "free_bytes": 80 * (1024 ** 3),
+                    "used_pct": 84.0,
+                    "is_system": True,
+                }
+            ]
+            card = health_card.render_health_card(
+                ag, ai, volumes=vols, home=fake_home, cwd=proj, color=False, redact=True
+            )
+            lines = card.splitlines()
+            self.assertGreaterEqual(len(lines), 12)
+            # Every box line must have identical visual width (74 cols)
+            widths = {health_card._display_width(ln) for ln in lines}
+            self.assertEqual(widths, {74})
+            self.assertIn("AI AGENT HEALTH CARD", card)
+            self.assertIn("~/.codex/AGENTS.md", card)
+            self.assertIn("./CLAUDE.md", card)
+            self.assertIn("OVER", card)
+            self.assertIn("84.0% used", card)
+            # Redacted mode hides personal Desktop folder name and home prefix
+            self.assertNotIn("ClientSecret", card)
+            self.assertNotIn(os.fspath(fake_home), card)
 
 
 if __name__ == "__main__":
