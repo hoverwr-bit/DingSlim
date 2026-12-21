@@ -1,6 +1,8 @@
 <!-- mcp-name: io.github.hoverwr-bit/dingslim -->
 
 # DingSlim
+[![Indexed on TensorBlock MCP Index](https://mcp-index.tensorblock.co/v1/servers/github-hoverwr-bit-dingslim-4c662db2/badge.svg)](https://www.tensorblock.co/mcp/servers/github-hoverwr-bit-dingslim-4c662db2)
+
 
 **Your AI coding agents are silently hoarding 10+ GB on your SSD and bloating `CLAUDE.md` / `AGENTS.md` past 1,500 tokens. Run one read-only command to see both in 1 second:**
 
