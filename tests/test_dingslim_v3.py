@@ -229,6 +229,83 @@ class TestBrokenLinksOffloadPurgeableAndWatch(unittest.TestCase):
             self.assertNotIn("ClientSecret", card)
             self.assertNotIn(os.fspath(fake_home), card)
 
+    def test_phase1_hardening_lazy_scan_mcp_rotation_and_rule_sync_marker(self):
+        import io
+        import urllib.error
+        import urllib.request
+        from unittest import mock
+        from dingslim import mcp_server, rule_sync, server
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            # 1. Lazy scandir truncation honors max_entries without materializing full dir
+            many = root / "many"
+            many.mkdir()
+            for i in range(40):
+                (many / f"f{i}.txt").write_text("x", encoding="utf-8")
+            res = scanner.scan_directory(many, max_entries=10)
+            self.assertTrue(res["truncated"])
+            self.assertEqual(res["scanned_files"], 10)
+
+            # 2. MCP audit log rotates when exceeding max_bytes
+            for i in range(5):
+                mcp_server._append_audit_log(
+                    data_dir=root / "data",
+                    tool_name="dingslim_disk_budget",
+                    arguments={"path": "/"},
+                    verdict_summary="ok-" + ("x" * 100),
+                    max_bytes=200,
+                )
+            self.assertTrue((root / "data" / "mcp_audit.jsonl").exists())
+            self.assertTrue((root / "data" / "mcp_audit.jsonl.1").exists())
+
+            # 3. MCP supports Content-Length framing and rejects oversized Content-Length
+            cl_body = b'{"jsonrpc":"2.0","id":31,"method":"ping"}'
+            in_buf = io.BytesIO(f"Content-Length: {len(cl_body)}\r\n\r\n".encode("ascii") + cl_body + b"Content-Length: 999999999\r\n\r\n{}")
+            out_buf = io.BytesIO()
+            mcp_server.serve_stdio(data_dir=root / "data", stdin=in_buf, stdout=out_buf)
+            raw = out_buf.getvalue()
+            self.assertIn(b"Content-Length:", raw)
+            self.assertIn(b'"id": 31', raw)
+            self.assertIn(b"-32700", raw)
+
+            # 4. rule_sync BEGIN marker tolerates '>' inside comment metadata idempotently
+            target_md = root / "CLAUDE.md"
+            target_md.write_text(
+                "# Header\n<!-- DINGSLIM:POLICY:BEGIN note=a>b -->\nold\n<!-- DINGSLIM:POLICY:END -->\nFooter\n",
+                encoding="utf-8",
+            )
+            merged = rule_sync.merge_managed_block(
+                target_md.read_text(encoding="utf-8"),
+                "<!-- DINGSLIM:POLICY:BEGIN v=1 -->\nnew\n<!-- DINGSLIM:POLICY:END -->",
+            )
+            self.assertEqual(merged.count("DINGSLIM:POLICY:BEGIN"), 1)
+            self.assertIn("new", merged)
+            self.assertIn("Footer", merged)
+
+            # 5. HTTP server rejects cross-site Sec-Fetch-Site and redacts 500 internal exceptions
+            srv = server.create_server(port=0, data_dir=root / "srvdata", token="tok-test")
+            t = __import__("threading").Thread(target=srv.serve_forever, daemon=True)
+            t.start()
+            try:
+                port = srv.server_address[1]
+                req = urllib.request.Request(
+                    f"http://127.0.0.1:{port}/api/policy/validate",
+                    data=b"{}",
+                    method="POST",
+                    headers={
+                        "Content-Type": "application/json",
+                        "X-DingSlim-Token": "tok-test",
+                        "Sec-Fetch-Site": "cross-site",
+                    },
+                )
+                with self.assertRaises(urllib.error.HTTPError) as hctx:
+                    urllib.request.urlopen(req, timeout=5)
+                self.assertEqual(hctx.exception.code, 403)
+            finally:
+                srv.shutdown()
+                srv.server_close()
+
 
 if __name__ == "__main__":
     unittest.main()

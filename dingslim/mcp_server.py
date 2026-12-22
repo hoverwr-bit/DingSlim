@@ -180,16 +180,28 @@ TOOLS: list[dict[str, Any]] = [
 ]
 
 
+MAX_AUDIT_LOG_BYTES = 5 * 1024 * 1024
+MAX_MCP_MESSAGE_BYTES = 16 * 1024 * 1024
+
+
 def _append_audit_log(
     *,
     data_dir: str | os.PathLike[str] | None,
     tool_name: str,
     arguments: dict[str, Any],
     verdict_summary: str,
+    max_bytes: int = MAX_AUDIT_LOG_BYTES,
 ) -> None:
     try:
         log_path = default_data_dir(data_dir) / "mcp_audit.jsonl"
         log_path.parent.mkdir(parents=True, exist_ok=True)
+        if max_bytes > 0 and log_path.exists():
+            try:
+                if log_path.stat().st_size >= max_bytes:
+                    rotated = log_path.with_name(f"{log_path.name}.1")
+                    os.replace(log_path, rotated)
+            except OSError:
+                pass
         entry = {
             "ts": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
             "tool": tool_name,
@@ -475,12 +487,21 @@ def handle_jsonrpc_message(
                 "id": req_id,
                 "error": {"code": -32601, "message": str(exc)},
             }
-        except Exception as exc:
+        except ValueError as exc:
             return {
                 "jsonrpc": "2.0",
                 "id": req_id,
                 "result": {
                     "content": [{"type": "text", "text": json.dumps({"ok": False, "error": str(exc)}, ensure_ascii=False)}],
+                    "isError": True,
+                },
+            }
+        except Exception:
+            return {
+                "jsonrpc": "2.0",
+                "id": req_id,
+                "result": {
+                    "content": [{"type": "text", "text": json.dumps({"ok": False, "error": "Internal MCP tool error"}, ensure_ascii=False)}],
                     "isError": True,
                 },
             }
@@ -494,6 +515,78 @@ def handle_jsonrpc_message(
     }
 
 
+def _read_exact(in_stream: Any, length: int) -> bytes:
+    buf = bytearray()
+    while len(buf) < length:
+        chunk = in_stream.read(length - len(buf))
+        if not chunk:
+            break
+        buf.extend(chunk.encode("utf-8", "surrogateescape") if isinstance(chunk, str) else chunk)
+    return bytes(buf)
+
+
+def _read_framed_message(in_stream: Any) -> tuple[str, Any]:
+    """Read one MCP JSON-RPC message (Content-Length or NDJSON) with a strict 16 MiB cap."""
+    headers: dict[str, str] = {}
+    while True:
+        raw_line = in_stream.readline(MAX_MCP_MESSAGE_BYTES + 1)
+        if not raw_line:
+            return ("eof", None)
+        raw_bytes = raw_line.encode("utf-8", "surrogateescape") if isinstance(raw_line, str) else raw_line
+        if len(raw_bytes) > MAX_MCP_MESSAGE_BYTES:
+            return ("error_ndjson", {"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "Message exceeds 16 MiB limit"}})
+        stripped = raw_bytes.strip()
+        if not headers and not stripped:
+            continue
+        if not headers and stripped.startswith(b"{"):
+            try:
+                return ("ndjson", json.loads(stripped.decode("utf-8")))
+            except (UnicodeDecodeError, ValueError):
+                return ("error_ndjson", {"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "Parse error"}})
+        if raw_bytes in (b"\r\n", b"\n"):
+            break
+        try:
+            decoded = raw_bytes.decode("utf-8")
+        except UnicodeDecodeError:
+            return ("error_cl", {"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "Parse error"}})
+        if ":" in decoded:
+            k, v = decoded.split(":", 1)
+            headers[k.strip().lower()] = v.strip()
+        else:
+            return ("error_ndjson", {"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "Parse error"}})
+    if "content-length" not in headers:
+        return ("error_cl", {"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "Missing Content-Length"}})
+    try:
+        length = int(headers["content-length"])
+    except ValueError:
+        return ("error_cl", {"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "Invalid Content-Length"}})
+    if length <= 0 or length > MAX_MCP_MESSAGE_BYTES:
+        return ("error_cl", {"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "Content-Length out of bounds"}})
+    body_bytes = _read_exact(in_stream, length)
+    if len(body_bytes) < length:
+        if not body_bytes:
+            return ("eof", None)
+        return ("error_cl", {"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "Truncated message body"}})
+    try:
+        return ("cl", json.loads(body_bytes.decode("utf-8")))
+    except (UnicodeDecodeError, ValueError):
+        return ("error_cl", {"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "Parse error"}})
+
+
+def _write_framed_message(out_stream: Any, payload: dict[str, Any], mode: str) -> None:
+    encoded = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+    frame = (f"Content-Length: {len(encoded)}\r\n\r\n".encode("ascii") + encoded) if mode == "cl" else (encoded + b"\n")
+    if hasattr(out_stream, "buffer"):
+        out_stream.buffer.write(frame)
+        out_stream.buffer.flush()
+    else:
+        try:
+            out_stream.write(frame)
+        except TypeError:
+            out_stream.write(frame.decode("utf-8"))
+        out_stream.flush()
+
+
 def serve_stdio(
     *,
     policy_path: str | os.PathLike[str] | None = None,
@@ -501,30 +594,21 @@ def serve_stdio(
     stdin: TextIO | None = None,
     stdout: TextIO | None = None,
 ) -> int:
-    """Run the newline-delimited JSON-RPC 2.0 stdio MCP server loop."""
-    in_stream = stdin if stdin is not None else sys.stdin
-    out_stream = stdout if stdout is not None else sys.stdout
+    """Run the JSON-RPC 2.0 stdio MCP server loop (supports both Content-Length and NDJSON framing)."""
+    in_stream: Any = stdin if stdin is not None else getattr(sys.stdin, "buffer", sys.stdin)
+    out_stream: Any = stdout if stdout is not None else sys.stdout
 
-    for raw_line in in_stream:
-        line = raw_line.strip()
-        if not line:
-            continue
-        try:
-            msg = json.loads(line)
-        except json.JSONDecodeError as exc:
-            err = {
-                "jsonrpc": "2.0",
-                "id": None,
-                "error": {"code": -32700, "message": f"Parse error: {exc}"},
-            }
-            out_stream.write(json.dumps(err, ensure_ascii=False) + "\n")
-            out_stream.flush()
-            continue
+    while True:
+        mode, msg = _read_framed_message(in_stream)
+        if mode == "eof":
+            break
+        if mode in ("error_cl", "error_ndjson"):
+            _write_framed_message(out_stream, msg, "cl" if mode == "error_cl" else "ndjson")
+            break
 
         resp = handle_jsonrpc_message(msg, policy_path=policy_path, data_dir=data_dir)
         if resp is not None:
-            out_stream.write(json.dumps(resp, ensure_ascii=False) + "\n")
-            out_stream.flush()
+            _write_framed_message(out_stream, resp, mode)
 
     return 0
 

@@ -143,13 +143,24 @@ class DingSlimRequestHandler(BaseHTTPRequestHandler):
         self._send_bytes(status, body, "application/json; charset=utf-8")
 
     def _check_origin_and_csrf(self) -> bool:
+        port = self.server.server_address[1]
+        allowed_hosts = {f"127.0.0.1:{port}", f"localhost:{port}"}
+        host = (self.headers.get("Host") or "").strip().lower()
+        if not host or host not in allowed_hosts:
+            self._send_json(HTTPStatus.FORBIDDEN, {"ok": False, "error": "Forbidden Host header."})
+            return False
+
         origin = self.headers.get("Origin", "").strip()
         if origin:
-            port = self.server.server_address[1]
             allowed = {f"http://127.0.0.1:{port}", f"http://localhost:{port}"}
-            if origin not in allowed:
+            if origin.rstrip("/") not in allowed:
                 self._send_json(HTTPStatus.FORBIDDEN, {"ok": False, "error": "Forbidden Origin header."})
                 return False
+
+        fetch_site = (self.headers.get("Sec-Fetch-Site") or "").strip().lower()
+        if fetch_site and fetch_site not in ("same-origin", "none"):
+            self._send_json(HTTPStatus.FORBIDDEN, {"ok": False, "error": "Forbidden Sec-Fetch-Site header."})
+            return False
 
         token = self.headers.get("X-DingSlim-Token", "").strip()
         if not token or not hmac.compare_digest(token, self.server.csrf_token):
@@ -644,8 +655,8 @@ class DingSlimRequestHandler(BaseHTTPRequestHandler):
             self._send_json(HTTPStatus.CONFLICT, {"ok": False, "error": str(exc)})
         except (FileNotFoundError, NotADirectoryError, ValueError) as exc:
             self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": str(exc)})
-        except Exception as exc:
-            self._send_json(HTTPStatus.INTERNAL_SERVER_ERROR, {"ok": False, "error": str(exc)})
+        except Exception:
+            self._send_json(HTTPStatus.INTERNAL_SERVER_ERROR, {"ok": False, "error": "Internal server error"})
 
 
 def create_server(

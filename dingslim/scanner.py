@@ -134,87 +134,85 @@ def scan_directory(
         current_dir, depth = stack.pop()
         try:
             with os.scandir(current_dir) as it:
-                entries = list(it)
+                for entry in it:
+                    if (scanned_files + scanned_dirs) >= max_entries:
+                        truncated = True
+                        break
+                    entry_path = entry.path
+                    try:
+                        if entry.is_symlink() or is_reparse_or_symlink(entry_path):
+                            skipped_symlinks += 1
+                            continue
+                        if entry.is_dir(follow_symlinks=False):
+                            scanned_dirs += 1
+                            seen_dirs.append(entry_path)
+                            folder_sizes.setdefault(entry_path, 0)
+                            folder_counts.setdefault(entry_path, 0)
+                            if depth < max_depth:
+                                stack.append((entry_path, depth + 1))
+                        elif entry.is_file(follow_symlinks=False):
+                            st = entry.stat(follow_symlinks=False)
+                            if os.name == "nt" and getattr(st, "st_ino", 0) == 0:
+                                st = os.lstat(entry_path)
+                            if is_cloud_placeholder(entry_path, st, in_cloud_root=root_in_cloud):
+                                skipped_cloud_placeholders += 1
+                                continue
+                            ino = getattr(st, "st_ino", 0)
+                            dev = getattr(st, "st_dev", 0)
+                            is_dup_hardlink = False
+                            if ino and getattr(st, "st_nlink", 1) > 1:
+                                inode_key = (dev, ino)
+                                if inode_key in seen_inodes:
+                                    is_dup_hardlink = True
+                                    skipped_hardlinks += 1
+                                else:
+                                    seen_inodes.add(inode_key)
+
+                            logical_size = int(st.st_size)
+                            blocks = getattr(st, "st_blocks", None)
+                            alloc_size = min(logical_size, int(blocks) * 512) if (blocks is not None and blocks > 0) else logical_size
+                            size = 0 if is_dup_hardlink else alloc_size
+                            scanned_files += 1
+                            total_bytes += size
+                            if not is_dup_hardlink:
+                                logical_bytes += logical_size
+
+                            ext = Path(entry.name).suffix.lower() or "(no ext)"
+                            ext_bytes[ext] += size
+                            ext_counts[ext] += 1
+
+                            # Propagate byte total up ancestor directories to root
+                            cur = current_dir
+                            while True:
+                                folder_sizes[cur] += size
+                                if not is_dup_hardlink:
+                                    folder_logical_sizes[cur] += logical_size
+                                folder_counts[cur] += 1
+                                if cur == root_str:
+                                    break
+                                parent = os.path.dirname(cur)
+                                if not parent or parent == cur:
+                                    break
+                                cur = parent
+
+                            all_files.append(
+                                {
+                                    "path": entry_path,
+                                    "rel_path": _rel_posix(Path(entry_path), root),
+                                    "name": entry.name,
+                                    "size_bytes": size,
+                                    "logical_bytes": logical_size,
+                                    "is_sparse": logical_size > alloc_size * 1.5 and logical_size >= 1024 * 1024,
+                                    "mtime": int(st.st_mtime),
+                                    "ext": ext,
+                                }
+                            )
+                    except OSError:
+                        skipped_errors += 1
+                        continue
         except OSError:
             skipped_errors += 1
             continue
-
-        for entry in entries:
-            if (scanned_files + scanned_dirs) >= max_entries:
-                truncated = True
-                break
-            entry_path = entry.path
-            try:
-                if entry.is_symlink() or is_reparse_or_symlink(entry_path):
-                    skipped_symlinks += 1
-                    continue
-                if entry.is_dir(follow_symlinks=False):
-                    scanned_dirs += 1
-                    seen_dirs.append(entry_path)
-                    folder_sizes.setdefault(entry_path, 0)
-                    folder_counts.setdefault(entry_path, 0)
-                    if depth < max_depth:
-                        stack.append((entry_path, depth + 1))
-                elif entry.is_file(follow_symlinks=False):
-                    st = entry.stat(follow_symlinks=False)
-                    if os.name == "nt" and getattr(st, "st_ino", 0) == 0:
-                        st = os.lstat(entry_path)
-                    if is_cloud_placeholder(entry_path, st, in_cloud_root=root_in_cloud):
-                        skipped_cloud_placeholders += 1
-                        continue
-                    ino = getattr(st, "st_ino", 0)
-                    dev = getattr(st, "st_dev", 0)
-                    is_dup_hardlink = False
-                    if ino and getattr(st, "st_nlink", 1) > 1:
-                        inode_key = (dev, ino)
-                        if inode_key in seen_inodes:
-                            is_dup_hardlink = True
-                            skipped_hardlinks += 1
-                        else:
-                            seen_inodes.add(inode_key)
-
-                    logical_size = int(st.st_size)
-                    blocks = getattr(st, "st_blocks", None)
-                    alloc_size = min(logical_size, int(blocks) * 512) if (blocks is not None and blocks > 0) else logical_size
-                    size = 0 if is_dup_hardlink else alloc_size
-                    scanned_files += 1
-                    total_bytes += size
-                    if not is_dup_hardlink:
-                        logical_bytes += logical_size
-
-                    ext = Path(entry.name).suffix.lower() or "(no ext)"
-                    ext_bytes[ext] += size
-                    ext_counts[ext] += 1
-
-                    # Propagate byte total up ancestor directories to root
-                    cur = current_dir
-                    while True:
-                        folder_sizes[cur] += size
-                        if not is_dup_hardlink:
-                            folder_logical_sizes[cur] += logical_size
-                        folder_counts[cur] += 1
-                        if cur == root_str:
-                            break
-                        parent = os.path.dirname(cur)
-                        if not parent or parent == cur:
-                            break
-                        cur = parent
-
-                    all_files.append(
-                        {
-                            "path": entry_path,
-                            "rel_path": _rel_posix(Path(entry_path), root),
-                            "name": entry.name,
-                            "size_bytes": size,
-                            "logical_bytes": logical_size,
-                            "is_sparse": logical_size > alloc_size * 1.5 and logical_size >= 1024 * 1024,
-                            "mtime": int(st.st_mtime),
-                            "ext": ext,
-                        }
-                    )
-            except OSError:
-                skipped_errors += 1
-                continue
 
         if truncated:
             break

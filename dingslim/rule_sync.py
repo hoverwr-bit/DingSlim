@@ -30,7 +30,7 @@ class CorruptedMarkerError(RuleSyncError):
     """Raised when a target rule file contains malformed or duplicated DingSlim markers."""
 
 
-_BEGIN_RE = re.compile(r"<!--\s*DINGSLIM:POLICY:BEGIN(?P<meta>[^>]*)-->")
+_BEGIN_RE = re.compile(r"<!--\s*DINGSLIM:POLICY:BEGIN(?P<meta>(?s:.*?))-->")
 _END_RE = re.compile(r"<!--\s*DINGSLIM:POLICY:END\s*-->")
 
 RULE_BLOAT_WARN_TOKENS = 1500
