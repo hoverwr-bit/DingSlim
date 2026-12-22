@@ -165,6 +165,21 @@
       undoBtn: "1-Click Undo",
       planReady: "Ready to Move",
       planBlocked: "Blocked",
+      checkUpdatesBtn: "Check Updates",
+      checkingUpdatesBtn: "Checking…",
+      updTitleNew: "Update Available",
+      updTitleLatest: "You're Up to Date",
+      updTitleError: "Update Check Failed",
+      updPublished: "Published",
+      updNotesLabel: "What's New",
+      updNoNotes: "No release notes provided. Open the release page for full details.",
+      updCmdLabel: "Upgrade Commands",
+      updCopy: "Copy",
+      updCopied: "Copied ✓",
+      updOpenRelease: "Open Download Page",
+      updRetry: "Retry",
+      updClose: "Close",
+      updPrivacyNote: "Manual read-only check · Zero background requests · Zero telemetry",
     },
     zh: {
       tagline: "100% 本地运行 · 零遥测 · SHA-256 校验安全",
@@ -329,6 +344,21 @@
       feat_policy_compiler: "4 合 1 统一治理规范编译器（EN/中文）",
       feat_policy_sync: "多 AI 客户端标记块零破坏同步",
       feat_mcp_guardrail: "只读 Stdio MCP 护栏（4 工具）",
+      checkUpdatesBtn: "检查更新",
+      checkingUpdatesBtn: "检查中…",
+      updTitleNew: "发现新版本",
+      updTitleLatest: "已是最新版本",
+      updTitleError: "检查更新失败",
+      updPublished: "发布日期",
+      updNotesLabel: "更新说明",
+      updNoNotes: "暂无更新说明，点击「前往下载」查看完整发布记录。",
+      updCmdLabel: "命令行升级方式",
+      updCopy: "复制",
+      updCopied: "已复制 ✓",
+      updOpenRelease: "前往下载",
+      updRetry: "重试",
+      updClose: "关闭",
+      updPrivacyNote: "仅手动触发只读查询 · 零后台联网 · 零遥测",
     },
   };
 
@@ -1159,6 +1189,18 @@
       applyI18n();
     });
 
+    const checkUpdatesBtn = document.getElementById("checkUpdatesBtn");
+    if (checkUpdatesBtn) {
+      checkUpdatesBtn.addEventListener("click", runManualUpdateCheck);
+    }
+    const updateModalCloseBtn = document.getElementById("updateModalCloseBtn");
+    if (updateModalCloseBtn) {
+      updateModalCloseBtn.addEventListener("click", () => {
+        const dlg = document.getElementById("updateModal");
+        if (dlg && dlg.open) dlg.close();
+      });
+    }
+
     document.getElementById("refreshVolumesBtn").addEventListener("click", loadVolumes);
     document.getElementById("scanForm").addEventListener("submit", runScan);
 
@@ -1583,6 +1625,161 @@
       showBanner("info", d.message || "Disk delta updated.");
     } catch (err) {
       showBanner("err", err.message);
+    }
+  }
+
+  let updateCheckBusy = false;
+
+  async function copyUpdateCommand(text, btn) {
+    try {
+      await navigator.clipboard.writeText(text);
+    } catch (_) {
+      const ta = document.createElement("textarea");
+      ta.value = text;
+      ta.className = "sr-only-copy";
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand("copy");
+      ta.remove();
+    }
+    const orig = btn.textContent;
+    btn.textContent = t("updCopied");
+    btn.disabled = true;
+    setTimeout(() => {
+      btn.textContent = orig;
+      btn.disabled = false;
+    }, 1800);
+  }
+
+  function renderUpdateModal(res, errMsg) {
+    const dlg = document.getElementById("updateModal");
+    const titleEl = document.getElementById("updateModalTitle");
+    const bodyEl = document.getElementById("updateModalBody");
+    const actionsEl = document.getElementById("updateModalActions");
+    if (!dlg || !titleEl || !bodyEl || !actionsEl) return;
+
+    bodyEl.replaceChildren();
+    actionsEl.replaceChildren();
+
+    const privacy = document.createElement("p");
+    privacy.className = "update-privacy-note";
+    privacy.textContent = t("updPrivacyNote");
+
+    if (errMsg) {
+      titleEl.textContent = t("updTitleError");
+      const errBox = document.createElement("div");
+      errBox.className = "update-error-box";
+      const strong = document.createElement("strong");
+      strong.textContent = t("updTitleError");
+      const detail = document.createElement("p");
+      detail.textContent = errMsg;
+      errBox.append(strong, detail);
+      bodyEl.append(errBox, privacy);
+
+      const retryBtn = document.createElement("button");
+      retryBtn.type = "button";
+      retryBtn.className = "btn primary";
+      retryBtn.textContent = t("updRetry");
+      retryBtn.addEventListener("click", () => {
+        dlg.close();
+        setTimeout(runManualUpdateCheck, 0);
+      });
+      const closeBtn = document.createElement("button");
+      closeBtn.type = "button";
+      closeBtn.className = "btn";
+      closeBtn.textContent = t("updClose");
+      closeBtn.addEventListener("click", () => dlg.close());
+      actionsEl.append(retryBtn, closeBtn);
+      dlg.showModal();
+      return;
+    }
+
+    const isNew = Boolean(res.update_available);
+    titleEl.textContent = isNew ? `${t("updTitleNew")} v${res.latest}` : t("updTitleLatest");
+
+    const verRow = document.createElement("div");
+    verRow.className = "update-version-row";
+    const badge = document.createElement("span");
+    badge.className = isNew ? "badge blue" : "badge green";
+    badge.textContent = isNew ? `v${res.current} → v${res.latest}` : `v${res.current}`;
+    verRow.appendChild(badge);
+    if (res.published_at) {
+      const pub = document.createElement("span");
+      pub.className = "update-pub-date";
+      pub.textContent = `${t("updPublished")}: ${String(res.published_at).slice(0, 10)}`;
+      verRow.appendChild(pub);
+    }
+    bodyEl.appendChild(verRow);
+
+    const notesLabel = document.createElement("div");
+    notesLabel.className = "update-section-label";
+    notesLabel.textContent = t("updNotesLabel");
+    const notesPre = document.createElement("pre");
+    notesPre.className = "update-notes-box";
+    notesPre.textContent = (res.notes || "").trim() || t("updNoNotes");
+    bodyEl.append(notesLabel, notesPre);
+
+    const cmds = [res.pip_cmd, res.uvx_cmd].filter(Boolean);
+    if (cmds.length) {
+      const cmdLabel = document.createElement("div");
+      cmdLabel.className = "update-section-label";
+      cmdLabel.textContent = t("updCmdLabel");
+      bodyEl.appendChild(cmdLabel);
+      cmds.forEach((cmd) => {
+        const row = document.createElement("div");
+        row.className = "update-cmd-row";
+        const code = document.createElement("code");
+        code.textContent = cmd;
+        const copyBtn = document.createElement("button");
+        copyBtn.type = "button";
+        copyBtn.className = "btn";
+        copyBtn.textContent = t("updCopy");
+        copyBtn.addEventListener("click", () => copyUpdateCommand(cmd, copyBtn));
+        row.append(code, copyBtn);
+        bodyEl.appendChild(row);
+      });
+    }
+    bodyEl.appendChild(privacy);
+
+    if (res.release_url) {
+      const dlBtn = document.createElement("button");
+      dlBtn.type = "button";
+      dlBtn.className = isNew ? "btn primary" : "btn";
+      dlBtn.textContent = t("updOpenRelease");
+      dlBtn.addEventListener("click", () => {
+        window.open(res.release_url, "_blank", "noopener,noreferrer");
+        dlg.close();
+      });
+      actionsEl.appendChild(dlBtn);
+    }
+    const closeBtn = document.createElement("button");
+    closeBtn.type = "button";
+    closeBtn.className = "btn";
+    closeBtn.textContent = t("updClose");
+    closeBtn.addEventListener("click", () => dlg.close());
+    actionsEl.appendChild(closeBtn);
+    dlg.showModal();
+  }
+
+  async function runManualUpdateCheck() {
+    if (updateCheckBusy) return;
+    const btn = document.getElementById("checkUpdatesBtn");
+    updateCheckBusy = true;
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = t("checkingUpdatesBtn");
+    }
+    try {
+      const res = await apiRequest("/api/updates/check", { method: "POST", body: {} });
+      renderUpdateModal(res, null);
+    } catch (err) {
+      renderUpdateModal(null, err.message || "Network error");
+    } finally {
+      updateCheckBusy = false;
+      if (btn) {
+        btn.disabled = false;
+        btn.textContent = t("checkUpdatesBtn");
+      }
     }
   }
 

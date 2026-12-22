@@ -15,7 +15,7 @@
       <div>
         <div class="brand-title">
           <span>DingSlim</span>
-          <span class="version-pill" id="versionPill">v0.3.0</span>
+          <span class="version-pill" id="versionPill">v0.3.2</span>
           <button type="button" class="edition-pill" id="editionPill" data-i18n="editionSimple">MIT · Open Source</button>
         </div>
         <div class="brand-sub" data-i18n="tagline">100% Local · Zero Telemetry · Verified Safety</div>
@@ -31,6 +31,7 @@
         <button type="button" class="seg-btn active" id="langEnBtn" data-lang="en">EN</button>
         <button type="button" class="seg-btn" id="langZhBtn" data-lang="zh">中文</button>
       </div>
+      <button type="button" class="btn update-check-btn" id="checkUpdatesBtn" data-i18n="checkUpdatesBtn" title="Manual read-only update check (zero background requests)">Check Updates</button>
     </div>
   </header>
 
@@ -561,6 +562,15 @@
       </section>
     </main>
   </div>
+
+  <dialog id="updateModal" class="update-modal" aria-labelledby="updateModalTitle">
+    <div class="update-modal-head">
+      <h2 id="updateModalTitle">Check Updates</h2>
+      <button type="button" class="update-modal-close" id="updateModalCloseBtn" aria-label="Close">×</button>
+    </div>
+    <div id="updateModalBody" class="update-modal-body"></div>
+    <div id="updateModalActions" class="update-modal-actions"></div>
+  </dialog>
 
   <script src="/app.js"></script>
 </body>

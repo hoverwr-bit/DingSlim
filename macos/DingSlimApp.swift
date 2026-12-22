@@ -13,6 +13,7 @@ final class DingSlimDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var activeURL: URL = URL(string: "http://127.0.0.1:18875")!
     private var refreshTimer: Timer?
     private var isTerminating = false
+    private var isCheckingUpdates = false
     private var restartCount = 0
     private let maxRestarts = 3
 
@@ -117,6 +118,10 @@ final class DingSlimDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         loginMenuItem.target = self
         loginMenuItem.state = FileManager.default.fileExists(atPath: launchAgentPath) ? .on : .off
         menu.addItem(loginMenuItem)
+
+        let updateItem = NSMenuItem(title: "Check for Updates…", action: #selector(checkForUpdates), keyEquivalent: "")
+        updateItem.target = self
+        menu.addItem(updateItem)
 
         menu.addItem(NSMenuItem.separator())
 
@@ -408,6 +413,163 @@ final class DingSlimDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             try? data.write(to: URL(fileURLWithPath: launchAgentPath))
             loginMenuItem.state = .on
         }
+    }
+
+    private static let releasesAPIURL = "https://api.github.com/repos/hoverwr-bit/DingSlim/releases/latest"
+    private static let fallbackReleaseURL = "https://github.com/hoverwr-bit/DingSlim/releases/latest"
+    private static let pipUpgradeCmd = "pip install -U dingslim"
+
+    private static func parseSemver(_ raw: String) -> [Int] {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: "^[vV]+", with: "", options: .regularExpression)
+        let core = trimmed.split(separator: "-", maxSplits: 1).first.map(String.init) ?? trimmed
+        return core.split(separator: ".").map { Int($0) ?? 0 }
+    }
+
+    private static func isNewerVersion(_ latest: String, than current: String) -> Bool {
+        let a = parseSemver(latest)
+        let b = parseSemver(current)
+        let count = max(a.count, b.count)
+        if count == 0 { return false }
+        for i in 0..<count {
+            let av = i < a.count ? a[i] : 0
+            let bv = i < b.count ? b[i] : 0
+            if av != bv { return av > bv }
+        }
+        return false
+    }
+
+    private static func safeReleaseURL(_ raw: String?) -> URL? {
+        if let s = raw?.trimmingCharacters(in: .whitespacesAndNewlines),
+           let u = URL(string: s),
+           u.scheme?.lowercased() == "https",
+           let host = u.host?.lowercased(),
+           host == "github.com" || host == "dingkit.dev" {
+            return u
+        }
+        return URL(string: fallbackReleaseURL)
+    }
+
+    private static func safeEndpointURL(_ raw: String) -> URL? {
+        guard let u = URL(string: raw.trimmingCharacters(in: .whitespacesAndNewlines)),
+              let scheme = u.scheme?.lowercased(),
+              let host = u.host?.lowercased() else { return nil }
+        if scheme == "https" { return u }
+        if scheme == "http", host == "127.0.0.1" || host == "localhost" { return u }
+        return nil
+    }
+
+    private static func makeNotesView(_ notes: String) -> NSScrollView {
+        let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 420, height: 150))
+        scroll.hasVerticalScroller = true
+        scroll.borderType = .bezelBorder
+        let tv = NSTextView(frame: NSRect(x: 0, y: 0, width: 404, height: 150))
+        tv.isEditable = false
+        tv.isSelectable = true
+        tv.isVerticallyResizable = true
+        tv.isHorizontallyResizable = false
+        tv.autoresizingMask = [.width]
+        tv.minSize = NSSize(width: 0, height: 150)
+        tv.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
+        tv.textContainer?.containerSize = NSSize(width: 404, height: CGFloat.greatestFiniteMagnitude)
+        tv.textContainer?.widthTracksTextView = true
+        tv.drawsBackground = true
+        tv.backgroundColor = NSColor.textBackgroundColor
+        tv.font = NSFont.systemFont(ofSize: 12)
+        tv.textContainerInset = NSSize(width: 8, height: 8)
+        let clean = notes.trimmingCharacters(in: .whitespacesAndNewlines)
+        let clipped = clean.count > 1600 ? String(clean.prefix(1600)) + "\n…" : clean
+        tv.string = clipped.isEmpty ? "No release notes provided. Open the release page for full details." : clipped
+        scroll.documentView = tv
+        return scroll
+    }
+
+    @objc private func checkForUpdates() {
+        if isCheckingUpdates { return }
+        isCheckingUpdates = true
+        let current = (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String) ?? "0.3.2"
+        let endpoint = ProcessInfo.processInfo.environment["DINGSLIM_UPDATE_URL"] ?? Self.releasesAPIURL
+        guard let url = Self.safeEndpointURL(endpoint) else {
+            isCheckingUpdates = false
+            return
+        }
+        var req = URLRequest(url: url, timeoutInterval: 8)
+        req.setValue("DingSlim", forHTTPHeaderField: "User-Agent")
+        req.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
+        URLSession.shared.dataTask(with: req) { [weak self] data, _, err in
+            DispatchQueue.main.async {
+                guard let self = self else { return }
+                self.isCheckingUpdates = false
+                NSApp.activate(ignoringOtherApps: true)
+                let alert = NSAlert()
+                if let err = err {
+                    alert.alertStyle = .warning
+                    alert.messageText = "Update Check Failed"
+                    alert.informativeText = "\(err.localizedDescription)\n(Current: v\(current))"
+                    alert.addButton(withTitle: "OK")
+                    alert.runModal()
+                    return
+                }
+                guard let data = data,
+                      let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+                      let rawTag = (obj["tag_name"] as? String) ?? (obj["version"] as? String) else {
+                    alert.alertStyle = .warning
+                    alert.messageText = "Update Check Failed"
+                    alert.informativeText = "Invalid release metadata received.\n(Current: v\(current))"
+                    alert.addButton(withTitle: "OK")
+                    alert.runModal()
+                    return
+                }
+                let latest = rawTag.trimmingCharacters(in: .whitespacesAndNewlines)
+                    .replacingOccurrences(of: "^[vV]+", with: "", options: .regularExpression)
+                guard !latest.isEmpty else {
+                    alert.alertStyle = .warning
+                    alert.messageText = "Update Check Failed"
+                    alert.informativeText = "Release metadata missing version.\n(Current: v\(current))"
+                    alert.addButton(withTitle: "OK")
+                    alert.runModal()
+                    return
+                }
+                let notes = (obj["body"] as? String) ?? (obj["notes"] as? String) ?? ""
+                let pub = (obj["published_at"] as? String) ?? ""
+                let dateStr = pub.count >= 10 ? String(pub.prefix(10)) : ""
+                let dlURL = Self.safeReleaseURL(obj["html_url"] as? String)
+
+                if Self.isNewerVersion(latest, than: current) {
+                    alert.messageText = "Update Available: v\(latest)"
+                    var info = "v\(current) → v\(latest)"
+                    if !dateStr.isEmpty { info += "  (\(dateStr))" }
+                    info += "\n\nWhat's New:"
+                    alert.informativeText = info
+                    alert.accessoryView = Self.makeNotesView(notes)
+                    alert.addButton(withTitle: "Open Download Page")
+                    alert.addButton(withTitle: "Copy pip Command")
+                    alert.addButton(withTitle: "Later")
+                    let res = alert.runModal()
+                    if res == .alertFirstButtonReturn, let u = dlURL {
+                        NSWorkspace.shared.open(u)
+                    } else if res == .alertSecondButtonReturn {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(Self.pipUpgradeCmd, forType: .string)
+                        let copied = NSAlert()
+                        copied.messageText = "Copied to Clipboard"
+                        copied.informativeText = "Run in Terminal:\n\(Self.pipUpgradeCmd)"
+                        copied.addButton(withTitle: "OK")
+                        copied.runModal()
+                    }
+                } else {
+                    alert.messageText = "You're Up to Date"
+                    var info = "DingSlim v\(current) is the latest release (v\(latest))."
+                    if !dateStr.isEmpty { info += "  ·  \(dateStr)" }
+                    alert.informativeText = info
+                    if !notes.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        alert.accessoryView = Self.makeNotesView(notes)
+                    }
+                    alert.addButton(withTitle: "OK")
+                    alert.runModal()
+                }
+            }
+        }.resume()
     }
 
     @objc private func quitApp() {

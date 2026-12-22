@@ -15,6 +15,7 @@ from typing import Any
 from urllib.parse import urlparse
 
 from . import __version__, edition
+from . import updater as _updater
 # PRO-BEGIN
 from . import license as _license
 # PRO-END
@@ -622,6 +623,15 @@ class DingSlimRequestHandler(BaseHTTPRequestHandler):
             if path == "/api/audit/purgeable":
                 res = audit_purgeable_space()
                 self._send_json(HTTPStatus.OK, {"ok": True, "audit": res})
+                return
+
+            if path == "/api/updates/check":
+                try:
+                    res = _updater.check_for_updates(__version__)
+                except Exception as exc:
+                    self._send_json(HTTPStatus.BAD_GATEWAY, {"ok": False, "error": str(exc)})
+                    return
+                self._send_json(HTTPStatus.OK, res)
                 return
 
             if path == "/api/watch/check":
