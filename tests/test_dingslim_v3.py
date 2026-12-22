@@ -225,9 +225,55 @@ class TestBrokenLinksOffloadPurgeableAndWatch(unittest.TestCase):
             self.assertIn("./CLAUDE.md", card)
             self.assertIn("OVER", card)
             self.assertIn("84.0% used", card)
+            self.assertIn("Total: 2 files", card)
+            self.assertIn("452 lines", card)
             # Redacted mode hides personal Desktop folder name and home prefix
             self.assertNotIn("ClientSecret", card)
             self.assertNotIn(os.fspath(fake_home), card)
+
+    def test_rule_line_and_bullet_metrics_skip_code_fences(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            fake_home = Path(tmp) / "home"
+            proj = Path(tmp) / "project"
+            (fake_home / ".claude").mkdir(parents=True)
+            (fake_home / ".claude" / "CLAUDE.md").write_text(
+                "# Global Rules\n"
+                "- Never run rm -rf\n"
+                "* Keep diffs small\n"
+                "1. Verify with unit tests\n"
+                "```markdown\n"
+                "- Example list item inside code block must not count\n"
+                "2. Another fenced example\n"
+                "```\n"
+                "2) Never commit secrets\n",
+                encoding="utf-8",
+            )
+            proj.mkdir()
+            (proj / "AGENTS.md").write_text("Plain prose paragraph without bullet lists.\n", encoding="utf-8")
+
+            ag = agent_audit.audit_agent_homes(home=fake_home, cwd=proj)
+            rt = ag["rule_totals"]
+            self.assertEqual(rt["file_count"], 2)
+            self.assertEqual(rt["total_lines"], 10)
+            self.assertEqual(rt["total_rules"], 4)
+
+            by_name = {Path(f["path"]).name: f for f in ag["findings"] if "est_tokens" in f}
+            self.assertEqual(by_name["CLAUDE.md"]["line_count"], 9)
+            self.assertEqual(by_name["CLAUDE.md"]["rule_count"], 4)
+            self.assertEqual(by_name["AGENTS.md"]["line_count"], 1)
+            self.assertEqual(by_name["AGENTS.md"]["rule_count"], 0)
+
+            card = health_card.render_health_card(ag, home=fake_home, cwd=proj, color=False)
+            self.assertEqual({health_card._display_width(ln) for ln in card.splitlines()}, {74})
+            self.assertIn("Total: 2 files", card)
+            self.assertIn("10 lines (~4 rules)", card)
+
+            # Prose-only rule file omits "(~0 rules)" cleanly
+            ag_prose = agent_audit.audit_agent_homes(home=Path(tmp) / "empty_home", cwd=proj)
+            card_prose = health_card.render_health_card(ag_prose, home=Path(tmp) / "empty_home", cwd=proj, color=False)
+            self.assertEqual({health_card._display_width(ln) for ln in card_prose.splitlines()}, {74})
+            self.assertIn("1 line", card_prose)
+            self.assertNotIn("0 rule", card_prose)
 
     def test_phase1_hardening_lazy_scan_mcp_rotation_and_rule_sync_marker(self):
         import io

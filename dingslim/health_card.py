@@ -323,6 +323,24 @@ def render_health_card(
             tok_col = f"{tok:>6,} tok"
             lines.append(box_line(f"  {dot}  {path_col}{path_pad} {tok_col}  [{bar_str}] {tag}"))
 
+        total_files = len(rule_files)
+        total_tok = sum(int(rf.get("est_tokens", 0)) for rf in rule_files)
+        total_bytes = sum(int(rf.get("size_bytes", 0)) for rf in rule_files)
+        has_lines = any("line_count" in rf for rf in rule_files)
+        total_lines = sum(int(rf.get("line_count", 0)) for rf in rule_files)
+        total_rules = sum(int(rf.get("rule_count", 0)) for rf in rule_files)
+        file_word = "file" if total_files == 1 else "files"
+        parts = [f"Total: {total_files} {file_word}", f"{total_tok:,} tok", format_bytes(total_bytes)]
+        if has_lines:
+            line_word = "line" if total_lines == 1 else "lines"
+            line_part = f"{total_lines:,} {line_word}"
+            if total_rules > 0:
+                rule_word = "rule" if total_rules == 1 else "rules"
+                line_part += f" (~{total_rules:,} {rule_word})"
+            parts.append(line_part)
+        summary_txt = _truncate_end(" · ".join(parts), inner - 4)
+        lines.append(box_line(f"  {paint(_DIM, summary_txt)}"))
+
     lines.append(sep)
 
     # Section 2: Hidden AI Disk Footprint

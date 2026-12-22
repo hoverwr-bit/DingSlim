@@ -31,6 +31,28 @@ _AGENT_DESKTOP_PATTERNS = (
 )
 
 _SAFE_SCRATCH_SUBDIRS = ("scratch", "browser_sandbox", "debug", "logs", "log", "cache", "caches", "shell-snapshots")
+_FENCE_RE = re.compile(r"^\s*(?:```|~~~)")
+_RULE_LIST_ITEM_RE = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+\S")
+
+
+def _analyze_rule_text(text: str) -> tuple[int, int]:
+    """Return (line_count, heuristic_rule_count) for a Markdown instruction file.
+
+    Counts non-empty Markdown list items (-, *, +, 1., 1)) outside fenced code blocks
+    as a deterministic lower-bound estimate of explicit rules.
+    """
+    if not text:
+        return 0, 0
+    lines = text.splitlines()
+    in_fence = False
+    rule_count = 0
+    for ln in lines:
+        if _FENCE_RE.match(ln):
+            in_fence = not in_fence
+            continue
+        if not in_fence and _RULE_LIST_ITEM_RE.match(ln):
+            rule_count += 1
+    return len(lines), rule_count
 
 
 def _dir_physical_bytes(root: Path, *, max_files: int = 20000) -> tuple[int, int, float]:
@@ -100,6 +122,8 @@ def audit_agent_homes(
         reason: str,
         action_hint: str,
         est_tokens: int | None = None,
+        line_count: int | None = None,
+        rule_count: int | None = None,
         bloat_warning: bool = False,
         age_days: int | None = None,
     ) -> None:
@@ -117,6 +141,10 @@ def audit_agent_homes(
         if est_tokens is not None:
             item["est_tokens"] = est_tokens
             item["bloat_warning"] = bloat_warning
+        if line_count is not None:
+            item["line_count"] = line_count
+        if rule_count is not None:
+            item["rule_count"] = rule_count
         if age_days is not None:
             item["age_days"] = age_days
         findings.append(item)
@@ -151,7 +179,9 @@ def audit_agent_homes(
             except OSError:
                 txt = ""
             tok = _estimate_tokens(txt)
+            line_cnt, rule_cnt = _analyze_rule_text(txt)
             bloated = tok > RULE_BLOAT_WARN_TOKENS
+            meta = f"~{tok} tok, {line_cnt} lines" + (f", ~{rule_cnt} rules" if rule_cnt else "")
             _add(
                 zone="zone1_rules_locked",
                 tier="red",
@@ -159,11 +189,13 @@ def audit_agent_homes(
                 path=rpath,
                 size_bytes=sz,
                 est_tokens=tok,
+                line_count=line_cnt,
+                rule_count=rule_cnt,
                 bloat_warning=bloated,
                 reason=(
-                    f"Global rule file (~{tok} tok) exceeds {RULE_BLOAT_WARN_TOKENS}-tok thin-constitution budget."
+                    f"Global rule file ({meta}) exceeds {RULE_BLOAT_WARN_TOKENS}-tok thin-constitution budget."
                     if bloated
-                    else f"Protected global rule file (~{tok} tok, within thin budget)."
+                    else f"Protected global rule file ({meta}, within thin budget)."
                 ),
                 action_hint=(
                     "Slim down: move bulky checklists to on-demand skills/MCP; never delete blindly."
@@ -307,12 +339,25 @@ def audit_agent_homes(
         for z in ("zone1_rules_locked", "zone2_sessions_cold", "zone3_scratch_cache", "zone4_agent_named")
     }
     bloat_count = 0
+    rule_totals = {
+        "file_count": 0,
+        "total_bytes": 0,
+        "total_tokens": 0,
+        "total_lines": 0,
+        "total_rules": 0,
+    }
     for f in findings:
         zs = zone_summary[f["zone"]]
         zs["count"] += 1
         zs["size_bytes"] += f["size_bytes"]
         if f.get("bloat_warning"):
             bloat_count += 1
+        if f["zone"] == "zone1_rules_locked" and "est_tokens" in f:
+            rule_totals["file_count"] += 1
+            rule_totals["total_bytes"] += int(f["size_bytes"])
+            rule_totals["total_tokens"] += int(f["est_tokens"])
+            rule_totals["total_lines"] += int(f.get("line_count", 0))
+            rule_totals["total_rules"] += int(f.get("rule_count", 0))
     for zs in zone_summary.values():
         zs["size_mb"] = round(zs["size_bytes"] / (1024 * 1024), 2)
 
@@ -321,6 +366,7 @@ def audit_agent_homes(
         "elapsed_ms": int((time.monotonic() - t0) * 1000),
         "rule_bloat_warn_tokens": RULE_BLOAT_WARN_TOKENS,
         "rule_bloat_count": bloat_count,
+        "rule_totals": rule_totals,
         "zones": zone_summary,
         "finding_count": len(findings),
         "findings": findings,

@@ -292,7 +292,12 @@ def _cmd_audit_agents(args: argparse.Namespace) -> int:
             f"Zone4 Agent-Named(AMBER): {z['zone4_agent_named']['count']} ({z['zone4_agent_named']['size_mb']} MB)"
         )
         for f in res["findings"][:25]:
-            extra = f" (~{f['est_tokens']}t{' BLOAT!' if f.get('bloat_warning') else ''})" if "est_tokens" in f else ""
+            if "est_tokens" in f:
+                linfo = f", {f['line_count']}L" if "line_count" in f else ""
+                rinfo = f", ~{f['rule_count']} rules" if f.get("rule_count") else ""
+                extra = f" (~{f['est_tokens']}t{linfo}{rinfo}{' BLOAT!' if f.get('bloat_warning') else ''})"
+            else:
+                extra = ""
             print(f"  [{f['zone']:<19}] [{f['tier'].upper():<5}] {f['size_mb']:>7.1f} MB  {f['path']}{extra}")
         return 0
 
