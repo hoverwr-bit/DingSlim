@@ -487,7 +487,7 @@ final class DingSlimDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc private func checkForUpdates() {
         if isCheckingUpdates { return }
         isCheckingUpdates = true
-        let current = (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String) ?? "0.3.2"
+        let current = (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String) ?? "0.3.3"
         let endpoint = ProcessInfo.processInfo.environment["DINGSLIM_UPDATE_URL"] ?? Self.releasesAPIURL
         guard let url = Self.safeEndpointURL(endpoint) else {
             isCheckingUpdates = false
